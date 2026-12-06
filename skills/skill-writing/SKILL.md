@@ -55,6 +55,15 @@ Repeat their details only when the lookup costs enough to justify it.
 Record unwritten conventions and their reasons. Delete stale rules and obvious advice.
 Finish when each surviving line changes a decision or preserves needed project knowledge.
 
+## Grow it from real runs
+
+Write a new skill after doing the job once with the agent and correcting it, not from a blank page.
+Give each rule its reason ("never estimate a number, because people forward this email") so the agent can judge cases the rule misses.
+Keep a dated "Mistakes to avoid" list: every correction in real use becomes one line.
+Put two or three examples of loved output in a sibling folder when style matters.
+For skills used weekly or more, add evals before tuning by feel; see the wiki page Agent Skill Evals.
+Finish when a fresh session with no prior conversation does the job right from the skill alone.
+
 ## Check before delivery
 
 Run each section's finish line. Check the body and description against the length budget and resolve every relative link.
