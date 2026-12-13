@@ -9,14 +9,16 @@
 #
 # Options (before the command):
 #   --solo             wait for every slot and run alone
-#   --wait             queue up to 1800s (shorthand for --timeout 1800)
+#   --wait             queue until the job runs (never skips)
 #   --timeout <sec>    seconds to wait for a slot (overrides BUILD_QUEUE_TIMEOUT)
 #
 # BUILD_QUEUE_MAX_HOLD   seconds a job may hold its slot before it is stopped (default 1800, 0 = no cap)
+# BUILD_QUEUE_SOLO_MAX_HOLD  the same cap for --solo jobs (default 900, 0 = no cap; falls back to BUILD_QUEUE_MAX_HOLD when only that is set)
 # BUILD_QUEUE_STALL      seconds of zero CPU across the job's process tree before it is stopped (default 600, 0 = off)
-# BUILD_QUEUE_TIMEOUT    seconds to wait (default 10, 0 = try once). A timeout skips
-#                  the command with exit 75 and a "build-queue: skipped" line; agents
-#                  that must queue pass --wait (or set 1800) and run in the background.
+# BUILD_QUEUE_TIMEOUT    seconds to wait (default 10 at a terminal; with no terminal on stdin and no
+#                  explicit timeout, wait until the job runs). An explicit timeout skips the command
+#                  with exit 75 and a "build-queue: skipped" line on stdout and stderr. A retry of the
+#                  same command in the same folder keeps its queue place for 6 hours.
 # BUILD_QUEUE_SLOTS      jobs that may run at once (default 3; the third needs twice BUILD_QUEUE_MIN_FREE).
 # BUILD_QUEUE_XCODE_CACHE  folder for one Xcode compilation cache shared by every checkout (default: off,
 #                        Xcode keeps a cache per DerivedData folder)
@@ -90,6 +92,7 @@ prune_stale() {
         case $pid in '' | *[!0-9]*) continue ;; esac
         kill -0 "$pid" 2>/dev/null || rm -f "$f"
     done
+    find "$dir" -name 'ticket.*' -mmin +360 -exec rm -f {} + 2>/dev/null || true
     if [ -f "$dir/holder.gate" ] && [ -z "$(live_holder_pid "$dir/holder.gate")" ]; then
         rm -f "$dir/holder.gate"
     fi
@@ -168,7 +171,8 @@ case ${1:-} in
     # Internal: record the peak resident memory (KB) of process $2 and all its descendants into $3,
     # and end the job (reason in $3.reason) once it holds its slot past BUILD_QUEUE_MAX_HOLD seconds
     # or its whole process tree uses no CPU for BUILD_QUEUE_STALL seconds (a hung download or prompt).
-    root=$2 out=$3 max=${BUILD_QUEUE_MAX_HOLD:-1800} stall=${BUILD_QUEUE_STALL:-600}
+    root=$2 out=$3 max=${BUILD_QUEUE_MAX_HOLD:-1800} stall=${BUILD_QUEUE_STALL:-600} maxvar=BUILD_QUEUE_MAX_HOLD
+    [ "${BUILD_QUEUE_MODE:-}" != solo ] || { max=${BUILD_QUEUE_SOLO_MAX_HOLD:-${BUILD_QUEUE_MAX_HOLD:-900}}; maxvar=BUILD_QUEUE_SOLO_MAX_HOLD; }
     peak=0 begun=$(date +%s) cpu_seen=-1 busy_at=$begun reason=""
     while kill -0 "$root" 2>/dev/null; do
         tree=$(ps -A -o pid= -o ppid= -o rss= -o time= | awk -v root="$root" '
@@ -184,7 +188,7 @@ case ${1:-} in
         now=$(date +%s)
         [ "$cpu" -eq "$cpu_seen" ] || { cpu_seen=$cpu; busy_at=$now; }
         if [ "$max" -gt 0 ] && [ $((now - begun)) -ge "$max" ]; then
-            reason="held its slot over ${max}s (BUILD_QUEUE_MAX_HOLD): split the job into shorter runs"
+            reason="held its slot over ${max}s ($maxvar): split the job into shorter runs"
         elif [ "$stall" -gt 0 ] && [ $((now - busy_at)) -ge "$stall" ]; then
             reason="used no CPU for ${stall}s (BUILD_QUEUE_STALL): it looks hung; network-only steps such as downloads belong outside build-queue"
         fi
@@ -214,15 +218,16 @@ log)
 esac
 
 solo=0
-timeout=${BUILD_QUEUE_TIMEOUT:-10}
+timeout=${BUILD_QUEUE_TIMEOUT:-10} explicit=0 forever=31536000
+[ -z "${BUILD_QUEUE_TIMEOUT:-}" ] || explicit=1
 while [ $# -gt 0 ]; do
     case $1 in
     --solo) solo=1; shift ;;
-    --wait) timeout=1800; shift ;;
+    --wait) timeout=$forever explicit=1; shift ;;
     --timeout)
         [ $# -ge 2 ] || { echo 'build-queue: --timeout needs seconds' >&2; exit 64; }
-        timeout=$2; shift 2 ;;
-    --timeout=*) timeout=${1#--timeout=}; shift ;;
+        timeout=$2 explicit=1; shift 2 ;;
+    --timeout=*) timeout=${1#--timeout=} explicit=1; shift ;;
     --) shift; break ;;
     *) break ;;
     esac
@@ -230,6 +235,9 @@ done
 [ $# -gt 0 ] || { echo 'build-queue: give a command to run' >&2; exit 64; }
 case $timeout in '' | *[!0-9]*) echo 'build-queue: BUILD_QUEUE_TIMEOUT must be whole seconds' >&2; exit 64 ;; esac
 case ${BUILD_QUEUE_MAX_HOLD:-1800} in '' | *[!0-9]*) echo 'build-queue: BUILD_QUEUE_MAX_HOLD must be whole seconds' >&2; exit 64 ;; esac
+case ${BUILD_QUEUE_SOLO_MAX_HOLD:-0} in *[!0-9]*) echo 'build-queue: BUILD_QUEUE_SOLO_MAX_HOLD must be whole seconds' >&2; exit 64 ;; esac
+# No terminal and no explicit timeout: an unattended caller waits its turn instead of skipping.
+[ "$explicit" -eq 1 ] || [ -t 0 ] || timeout=$forever
 case ${BUILD_QUEUE_STALL:-600} in '' | *[!0-9]*) echo 'build-queue: BUILD_QUEUE_STALL must be whole seconds' >&2; exit 64 ;; esac
 
 # Re-entrancy: if already inside build-queue, pass through instead of taking another slot or deadlocking.
@@ -421,21 +429,31 @@ if [ "$solo" -eq 0 ]; then
 fi
 
 busy=$(describe)
-[ -z "$busy" ] || printf 'build-queue: waiting up to %ss for %s\n%s\n' "$timeout" \
+[ "$timeout" -ge "$forever" ] && wlimit='' || wlimit=" up to ${timeout}s"
+[ -z "$busy" ] || printf 'build-queue: waiting%s for %s\n%s\n' "$wlimit" \
     "$([ "$solo" -eq 1 ] && echo 'every slot' || echo 'a slot')" "$busy" >&2
 
 # Repo roots for cold-build history: share baseline across git worktrees of this repo, not other repos.
 repo_roots=$(git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' || true)
 [ -n "$repo_roots" ] || repo_roots=$safe_pwd
 
-queued=$(date +%s)
+begin=$(date +%s) queued=$(date +%s)
+# A ticket keeps the first queued time across retries of the same command in the same folder.
+ticket=$dir/ticket.$(printf '%s\n%s' "$safe_pwd" "$orig_cmd" | cksum | cut -d' ' -f1)
+t0=$(cat "$ticket" 2>/dev/null || true)
+case $t0 in
+'' | *[!0-9]*) printf '%s\n' "$queued" >"$ticket" ;;
+*) if [ $((queued - t0)) -lt 21600 ]; then queued=$t0; else printf '%s\n' "$queued" >"$ticket"; fi ;;
+esac
+BUILD_QUEUE_TICKET=$ticket; export BUILD_QUEUE_TICKET
 # Runs under the lock(s). The job is a child, not exec'd, so the wrapper can log
 # its time and exit status and forward signals; the locks outlive the job.
 # $5 lists the slots this job holds, so --status names it in each.
 # shellcheck disable=SC2016 # expanded by the inner sh
 run='
     queued=$1 dir=$2 log=$3 marker=$4 held=$5; : >"$marker"; shift 5
-    rm -f "$dir/wait.$BUILD_QUEUE_WAITER"  # running now, no longer waiting
+    rm -f "$dir/wait.$BUILD_QUEUE_WAITER" "$BUILD_QUEUE_TICKET"  # running now, no longer waiting
+    printf "%s\n" "$BUILD_QUEUE_MODE" >"$dir/last_mode"
     [ "$BUILD_QUEUE_MODE" != solo ] || rm -f "$dir/holder.gate"
     start=$(date +%s); waited=$((start - queued))
     [ "$waited" -eq 0 ] || echo "build-queue: started after waiting ${waited}s" >&2
@@ -492,14 +510,16 @@ run='
 marker=$dir/.ran.$$
 
 # True while a plain job that queued before this one is still waiting for a slot.
+# Right after a solo job ran, every waiting plain job counts, so a build waits at most one solo run.
 older_waiter() {
+    last=$(cat "$dir/last_mode" 2>/dev/null || true)
     for f in "$dir"/wait.*; do
         [ -f "$f" ] || continue
         pid=${f##*.}
         if ! kill -0 "$pid" 2>/dev/null; then rm -f "$f"; continue; fi
         ts=$(cat "$f" 2>/dev/null || true)
         case $ts in '' | *[!0-9]*) continue ;; esac
-        [ "$ts" -le "$queued" ] && return 0
+        [ "$ts" -le "$queued" ] || [ "$last" = solo ] && return 0
     done
     return 1
 }
@@ -533,7 +553,7 @@ trap 'cleanup_outer; exit 129' HUP
 set +e
 if [ "$solo" -eq 1 ]; then
     # First let plain jobs that queued earlier go: a stream of solo jobs must not starve them.
-    deadline=$((queued + timeout))
+    deadline=$((begin + timeout))
     while older_waiter; do
         [ "$(date +%s)" -lt "$deadline" ] || break
         sleep 1
@@ -565,7 +585,7 @@ if [ "$solo" -eq 1 ]; then
 else
     # shortcut: waiters poll once a second instead of queueing in order, so a
     # long queue is not first-come first-served.
-    deadline=$((queued + timeout))
+    deadline=$((begin + timeout))
     status=75
     # Register as waiting, so a solo job that queues later lets this one go first.
     printf '%s\n' "$queued" >"$dir/wait.$$"
@@ -607,6 +627,7 @@ ran=0; [ ! -f "$marker" ] || ran=1; rm -f "$marker"
 # lockf/flock exits 75 (EX_TEMPFAIL) when the wait timed out; the marker proves whether the job ran.
 if [ "$ran" -eq 0 ]; then
     status=75
+    printf 'build-queue: skipped after %ss\n' "$timeout"  # stdout too: a pipe or 2>/dev/null must not hide a skip
     printf 'build-queue: skipped after %ss\n%s\n' "$timeout" "$(describe)" >&2
     # Skips are logged too, so the log shows what waiting really cost.
     qts=$(date -r "$queued" +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -d "@$queued" +%Y-%m-%dT%H:%M:%S 2>/dev/null || echo "$queued")

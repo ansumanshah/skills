@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 bq=$here/build-queue
 # Isolate from any user-configured BUILD_QUEUE_* environment variables.
 unset BUILD_QUEUE_SLOTS BUILD_QUEUE_MIN_FREE BUILD_QUEUE_JOBS BUILD_QUEUE_TIMEOUT \
-    BUILD_QUEUE_XCODE_CACHE BUILD_QUEUE_MAX_HOLD BUILD_QUEUE_STALL BUILD_QUEUE_HELD BUILD_QUEUE_COLD_MIN
+    BUILD_QUEUE_XCODE_CACHE BUILD_QUEUE_MAX_HOLD BUILD_QUEUE_STALL BUILD_QUEUE_SOLO_MAX_HOLD BUILD_QUEUE_HELD BUILD_QUEUE_COLD_MIN
 BUILD_QUEUE_STATE_DIR=$(mktemp -d); export BUILD_QUEUE_STATE_DIR
 BUILD_QUEUE_FAKE_FREE=30; export BUILD_QUEUE_FAKE_FREE  # real memory must not decide the timing tests; 30% allows two jobs, not three
 trap 'rm -rf "$BUILD_QUEUE_STATE_DIR"' EXIT
@@ -221,5 +221,42 @@ if kill -0 "$gpid" 2>/dev/null; then
     kill -KILL "$gpid" 2>/dev/null || true
     fail "grandchild pid $gpid survived cancel"
 fi
+
+# Unattended callers wait instead of skipping; a skip prints on stdout; retries keep their place.
+"$bq" sleep 12 & a=$!
+"$bq" sleep 12 & b=$!
+holders2() { n=0; while [ "$n" -lt 20 ]; do [ "$("$bq" --status | grep -c 'by pid .*sleep 12')" -ge 2 ] && return 0; sleep 0.5; n=$((n + 1)); done; return 1; }
+holders2 || fail "sleep 12 holders not ready"
+"$bq" true </dev/null & w=$!
+set +e; out=$(BUILD_QUEUE_TIMEOUT=1 "$bq" true 2>/dev/null); code=$?; set -e
+[ "$code" -eq 75 ] || fail "explicit timeout exited $code, want 75"
+echo "$out" | grep -q '^build-queue: skipped after 1s' || fail "skip line missing from stdout: $out"
+tk=$(ls -t "$BUILD_QUEUE_STATE_DIR"/ticket.* | head -1); first=$(cat "$tk")
+sleep 1
+set +e; BUILD_QUEUE_TIMEOUT=1 "$bq" true >/dev/null 2>&1; set -e
+[ "$(cat "$tk")" = "$first" ] || fail "retry lost its queue time"
+[ "$(tail -1 "$BUILD_QUEUE_STATE_DIR/log.tsv" | cut -f2)" -ge 2 ] || fail "retry did not count the time since the first try"
+sleep 8  # past the old 10 s default skip
+kill -0 "$w" 2>/dev/null || fail "unattended job skipped instead of waiting"
+wait "$a" "$b"; wait "$w" || fail "unattended job never ran"
+"$bq" true; [ ! -e "$tk" ] || fail "ticket kept after the job ran"
+
+# After a solo run, the next solo yields to every waiting plain job, even ones that queued after it.
+order=$BUILD_QUEUE_STATE_DIR/order2
+"$bq" --solo sleep 4 & s=$!
+sleep 1
+BUILD_QUEUE_TIMEOUT=30 "$bq" sh -c "echo x >> '$order'" 2>/dev/null & x=$!
+sleep 1
+BUILD_QUEUE_TIMEOUT=30 "$bq" --solo sh -c "echo solo >> '$order'" 2>/dev/null & b=$!
+sleep 1
+BUILD_QUEUE_TIMEOUT=30 "$bq" sh -c "echo w >> '$order'" 2>/dev/null & w=$!
+wait "$s" "$x" "$b" "$w"
+[ "$(tail -1 "$order")" = solo ] || fail "solo ran before a later plain job after a solo run: $(tr '\n' ' ' <"$order")"
+
+# Solo jobs are stopped at BUILD_QUEUE_SOLO_MAX_HOLD; 0 turns the cap off.
+set +e; out=$(BUILD_QUEUE_STALL=0 BUILD_QUEUE_SOLO_MAX_HOLD=3 "$bq" --solo sh -c 'while :; do :; done' 2>&1); ch=$?; set -e
+[ "$ch" -ne 0 ] || fail "over-long solo job was not stopped"
+echo "$out" | grep -q 'held its slot over 3s' || fail "missing solo hold message: $out"
+BUILD_QUEUE_STALL=0 BUILD_QUEUE_SOLO_MAX_HOLD=0 BUILD_QUEUE_MAX_HOLD=3 "$bq" --solo sleep 6 || fail "SOLO_MAX_HOLD=0 did not disable the cap"
 
 echo "ok: build-queue"

@@ -40,27 +40,27 @@ In a long script or a chain (`a && b && c`), wrap only the heavy step inside it:
 A slot is held for the job's whole run, so a shorter job frees it sooner.
 
 - While iterating, run the narrowest test that covers the change (`swift test --filter LoginTests`, `bun test login`). Run the full suite once, before you report done.
-- A job is stopped after 30 minutes in its slot (`BUILD_QUEUE_MAX_HOLD`) or after 10 minutes with no CPU anywhere in its process tree (`BUILD_QUEUE_STALL`, a hung download or prompt), with the reason on stderr. Keep network-only steps (downloads, `pod install` fetching artifacts) outside `build-queue`.
+- A job is stopped after 30 minutes in its slot (`BUILD_QUEUE_MAX_HOLD`; 15 minutes for `--solo`) or after 10 minutes with no CPU anywhere in its process tree (`BUILD_QUEUE_STALL`, a hung download or prompt), with the reason on stderr. Keep network-only steps (downloads, `pod install` fetching artifacts) outside `build-queue`.
 - Split long verify loops, sweeps, benchmarks, and multi-device runs into chunks of about 5 to 20 minutes (by filter, shard, or single target), each its own `build-queue` run, and record progress between chunks. Never chain two heavy scripts in one wrapped call.
 - After Android work, `./gradlew --stop` returns the daemons' memory to other jobs.
 - `build-queue --log` shows each job's duration, peak memory and free memory at start. A job that runs long but stays small can drop `--solo`; one that peaks near the machine's memory needs it. Out-of-tree daemons (Gradle, Kotlin, `XCBBuildService`, Simulator) are not counted in `peak_mb`, so keep those `--solo`.
 
 ## When the slots are busy
 
-`build-queue` waits 10 seconds, then skips the command, exits `75` and prints who holds each slot:
+With no terminal on stdin (agents, scripts, CI) and no explicit timeout, `build-queue` waits until the job runs, so run it in the background and wait for it. `--wait` does the same anywhere. A retry of the same command in the same folder keeps its queue place for 6 hours.
+
+At a terminal, or with an explicit `--timeout <sec>` / `BUILD_QUEUE_TIMEOUT`, it waits that long, then skips the command, exits `75` and prints (on stdout and stderr) who holds each slot:
 
 ```
 build-queue: skipped after 10s
 slot 0: held 2m10s by pid 123 in ~/code/app: xcodebuild test
-slot 1: held 0m40s by pid 456 in ~/code/api: swift test
 ```
 
-Exit `75` together with that `build-queue: skipped` line means the job never ran. It is not a test failure. Exit `75` without the line came from your command itself. After a skip, pick one:
+Exit `75` together with the `build-queue: skipped` line means the job never ran. It is not a test failure. Exit `75` without the line came from your command itself.
 
-- Queue it: `build-queue --wait <command>` (waits up to 1800s; or `--timeout <sec>` / `BUILD_QUEUE_TIMEOUT=1800`), run in the background, and wait for it to finish.
-- Do other work and try once more later.
+Never pipe or `;`-chain a build-queue call (`build-queue ... | tail`, `build-queue ...; next`): check its exit status directly, or a skip passes for success. Never retry in a loop, and never kill a holder.
 
-Never retry in a loop, and never kill a holder.
+Fairness: after a `--solo` job runs, the next `--solo` job lets every waiting plain job go first, so a build waits behind at most one solo run. `--solo` jobs are stopped after 15 minutes (`BUILD_QUEUE_SOLO_MAX_HOLD`, `0` = no cap).
 
 ## Inspect
 
