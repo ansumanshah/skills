@@ -16,7 +16,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { REPORT_SCHEMA, REVIEW_SCHEMA } from "./schemas";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const USAGE = `delegate: run Codex CLI, Claude Code, Gemini CLI or Antigravity (agy) lanes unattended.
 
   delegate review [--adversarial] [--base REF] [--focus TEXT]
