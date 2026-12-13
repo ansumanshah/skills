@@ -81,6 +81,14 @@ lock_exec() {
 
 free() { lock_exec 0 "$1" true 2>/dev/null; }
 
+# A process another sandbox cannot signal answers EPERM to kill -0: it is alive, and its files must stay.
+alive() {
+    case $1 in '' | *[!0-9]*) return 1 ;; esac
+    e=$(kill -0 "$1" 2>&1) && return 0
+    case $e in *ermitted*) return 0 ;; esac
+    return 1
+}
+
 # Remove orphaned marker and wait files left by SIGKILLed processes.
 prune_stale() {
     for f in "$dir"/.ran.* "$dir"/wait.*; do
@@ -94,7 +102,7 @@ prune_stale() {
         *) continue ;;
         esac
         case $pid in '' | *[!0-9]*) continue ;; esac
-        kill -0 "$pid" 2>/dev/null || rm -f "$f"
+        alive "$pid" || rm -f "$f"
     done
     find "$dir" -name 'ticket.*' -mmin +360 -exec rm -f {} + 2>/dev/null || true
     if [ -f "$dir/holder.gate" ] && [ -z "$(live_holder_pid "$dir/holder.gate")" ]; then
@@ -106,7 +114,7 @@ prune_stale() {
 live_holder_pid() {
     [ -f "$1" ] || return 0
     hp=$(sed -n 's/^pid=//p' "$1" 2>/dev/null || true)
-    if [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null; then
+    if [ -n "$hp" ] && alive "$hp"; then
         printf '%s' "$hp"
     fi
 }
@@ -165,7 +173,7 @@ describe() {
         [ -f "$wf" ] || continue
         wpid=${wf##*.}
         case $wpid in '' | *[!0-9]*) continue ;; esac
-        if kill -0 "$wpid" 2>/dev/null; then waiting=$((waiting + 1)); else rm -f "$wf"; fi
+        if alive "$wpid"; then waiting=$((waiting + 1)); else rm -f "$wf"; fi
     done
     [ "$waiting" -eq 0 ] || printf 'queued: %s slot job(s) waiting\n' "$waiting"
 }
@@ -360,7 +368,7 @@ same_pkg() {
     for h in "$dir"/holder.*; do
         [ -f "$h" ] && [ "$(sed -n 's/^key=//p' "$h")" = "$pkg_key" ] || continue
         pid=$(sed -n 's/^pid=//p' "$h")
-        [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+        alive "$pid" && return 0
     done
     return 1
 }
@@ -553,7 +561,7 @@ older_waiter() {
     for f in "$dir"/wait.*; do
         [ -f "$f" ] || continue
         pid=${f##*.}
-        if ! kill -0 "$pid" 2>/dev/null; then rm -f "$f"; continue; fi
+        if ! alive "$pid"; then rm -f "$f"; continue; fi
         ts=$(cat "$f" 2>/dev/null || true)
         case $ts in '' | *[!0-9]*) continue ;; esac
         [ "$ts" -le "$queued" ] || [ "$last" = solo ] && return 0
@@ -628,6 +636,8 @@ else
     printf '%s\n' "$queued" >"$dir/wait.$$"
     told=0 told_pkg=0
     while :; do
+        # Re-register each pass: a pruner that wrongly took this file for stale must not drop this job's turn.
+        [ -f "$dir/wait.$$" ] || printf '%s\n' "$queued" >"$dir/wait.$$"
         pct=$(free_pct)
         # Low memory only holds a job back while another heavy job runs; alone it always starts.
         # A third job beside two needs twice the headroom.
