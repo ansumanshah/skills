@@ -12,6 +12,8 @@
 #   --wait             queue up to 1800s (shorthand for --timeout 1800)
 #   --timeout <sec>    seconds to wait for a slot (overrides BUILD_QUEUE_TIMEOUT)
 #
+# BUILD_QUEUE_MAX_HOLD   seconds a job may hold its slot before it is stopped (default 1800, 0 = no cap)
+# BUILD_QUEUE_STALL      seconds of zero CPU across the job's process tree before it is stopped (default 600, 0 = off)
 # BUILD_QUEUE_TIMEOUT    seconds to wait (default 10, 0 = try once). A timeout skips
 #                  the command with exit 75 and a "build-queue: skipped" line; agents
 #                  that must queue pass --wait (or set 1800) and run in the background.
@@ -79,6 +81,7 @@ prune_stale() {
         [ -f "$f" ] || continue
         base=${f##*/}
         case $base in
+        .ran.*.peak.reason) pid=${base#.ran.}; pid=${pid%.peak.reason} ;;
         .ran.*.peak) pid=${base#.ran.}; pid=${pid%.peak} ;;
         .ran.*) pid=${base#.ran.} ;;
         wait.*) pid=${base#wait.} ;;
@@ -162,16 +165,38 @@ describe() {
 
 case ${1:-} in
 --sample)
-    # Internal: record the peak resident memory (KB) of process $2 and all its descendants into $3.
-    peak=0
-    while kill -0 "$2" 2>/dev/null; do
-        kb=$(ps -A -o pid= -o ppid= -o rss= | awk -v root="$2" '
-            { parent[$1] = $2; rss[$1] = $3 }
+    # Internal: record the peak resident memory (KB) of process $2 and all its descendants into $3,
+    # and end the job (reason in $3.reason) once it holds its slot past BUILD_QUEUE_MAX_HOLD seconds
+    # or its whole process tree uses no CPU for BUILD_QUEUE_STALL seconds (a hung download or prompt).
+    root=$2 out=$3 max=${BUILD_QUEUE_MAX_HOLD:-1800} stall=${BUILD_QUEUE_STALL:-600}
+    peak=0 begun=$(date +%s) cpu_seen=-1 busy_at=$begun reason=""
+    while kill -0 "$root" 2>/dev/null; do
+        tree=$(ps -A -o pid= -o ppid= -o rss= -o time= | awk -v root="$root" '
+            function secs(t,  a, n, d) { d = 0; if (index(t, "-")) { split(t, a, "-"); d = a[1]; t = a[2] }
+                n = split(t, a, ":"); return int(a[n] + (n > 1 ? a[n - 1] * 60 : 0) + (n > 2 ? a[n - 2] * 3600 : 0) + d * 86400) }
+            { parent[$1] = $2; rss[$1] = $3; cpu[$1] = secs($4) }
             END {
-                for (p in rss) { q = p; for (d = 0; d < 64 && q != "" && q != 0; d++) { if (q == root) { sum += rss[p]; break } q = parent[q] } }
-                print sum + 0
+                for (p in rss) { q = p; for (d = 0; d < 64 && q != "" && q != 0; d++) { if (q == root) { kb += rss[p]; c += cpu[p]; pids = pids " " p; break } q = parent[q] } }
+                print kb + 0, c + 0, pids
             }')
-        [ "$kb" -le "$peak" ] || { peak=$kb; echo "$peak" >"$3"; }
+        kb=${tree%% *}; rest=${tree#* }; cpu=${rest%% *}; pids=${rest#"$cpu"}
+        [ "$kb" -le "$peak" ] || { peak=$kb; echo "$peak" >"$out"; }
+        now=$(date +%s)
+        [ "$cpu" -eq "$cpu_seen" ] || { cpu_seen=$cpu; busy_at=$now; }
+        if [ "$max" -gt 0 ] && [ $((now - begun)) -ge "$max" ]; then
+            reason="held its slot over ${max}s (BUILD_QUEUE_MAX_HOLD): split the job into shorter runs"
+        elif [ "$stall" -gt 0 ] && [ $((now - busy_at)) -ge "$stall" ]; then
+            reason="used no CPU for ${stall}s (BUILD_QUEUE_STALL): it looks hung; network-only steps such as downloads belong outside build-queue"
+        fi
+        if [ -n "$reason" ]; then
+            echo "$reason" >"$out.reason"
+            # shellcheck disable=SC2086 # pids is a word list
+            kill -TERM $pids 2>/dev/null
+            sleep 10
+            # shellcheck disable=SC2086 # pids is a word list
+            kill -KILL $pids 2>/dev/null
+            break
+        fi
         sleep 2
     done
     exit 0 ;;
@@ -204,6 +229,8 @@ while [ $# -gt 0 ]; do
 done
 [ $# -gt 0 ] || { echo 'build-queue: give a command to run' >&2; exit 64; }
 case $timeout in '' | *[!0-9]*) echo 'build-queue: BUILD_QUEUE_TIMEOUT must be whole seconds' >&2; exit 64 ;; esac
+case ${BUILD_QUEUE_MAX_HOLD:-1800} in '' | *[!0-9]*) echo 'build-queue: BUILD_QUEUE_MAX_HOLD must be whole seconds' >&2; exit 64 ;; esac
+case ${BUILD_QUEUE_STALL:-600} in '' | *[!0-9]*) echo 'build-queue: BUILD_QUEUE_STALL must be whole seconds' >&2; exit 64 ;; esac
 
 # Re-entrancy: if already inside build-queue, pass through instead of taking another slot or deadlocking.
 case ${BUILD_QUEUE_HELD:-} in
@@ -416,17 +443,26 @@ run='
         printf "pid=%s\nstarted=%s\ncheckout=%s\ncommand=%s\nkey=%s\n" "$$" "$start" "$BUILD_QUEUE_PWD" "$BUILD_QUEUE_ORIG_CMD" "$BUILD_QUEUE_KEY" >"$dir/holder.$i"
     done
     sampler=""
-    trap "for i in $held; do rm -f \"$dir/holder.\$i\"; done; [ -z \"\$sampler\" ] || kill \"\$sampler\" 2>/dev/null; rm -f \"$marker.peak\"" EXIT
+    trap "for i in $held; do rm -f \"$dir/holder.\$i\"; done; [ -z \"\$sampler\" ] || kill \"\$sampler\" 2>/dev/null; rm -f \"$marker.peak\" \"$marker.peak.reason\"" EXIT
     BUILD_QUEUE_HELD=$BUILD_QUEUE_MODE "$@" <&0 &
     child=$!
     "$BUILD_QUEUE_SELF" --sample "$child" "$marker.peak" </dev/null >/dev/null 2>&1 &
     sampler=$!
-    # shortcut: a cancel reaches the direct child only, so a wrapper shell'"'"'s children can outlive it.
-    # A separate process group would fix that but stop jobs that read the terminal (SIGTTIN).
-    trap "kill -TERM \$child 2>/dev/null" INT TERM HUP
+    # Forward cancel to the whole descendant tree without a new process group (which breaks TTY reads via SIGTTIN).
+    kill_tree() {
+        tpids=$(ps -A -o pid= -o ppid= 2>/dev/null | awk -v root="$1" '\''
+            { parent[$1] = $2; all[$1] = 1 }
+            END {
+                for (p in all) { q = p; for (d = 0; d < 64 && q != "" && q != 0; d++) { if (q == root) { print p; break } q = parent[q] } }
+            }'\'')
+        # shellcheck disable=SC2086 # tpids is a PID list
+        [ -z "$tpids" ] || kill -TERM $tpids 2>/dev/null || true
+    }
+    trap "kill_tree \"\$child\"" INT TERM HUP
     wait "$child"; status=$?
     while kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
     kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+    if [ -s "$marker.peak.reason" ]; then echo "build-queue: stopped the job: it $(cat "$marker.peak.reason")" >&2; rm -f "$marker.peak.reason"; fi
     peak=$(cat "$marker.peak" 2>/dev/null || echo 0); rm -f "$marker.peak"
     ran=$(( $(date +%s) - start ))
     # Cold: over three times the median of this repo+command'"'"'s last 20 clean runs, and at least a minute slower.
@@ -484,7 +520,7 @@ export BUILD_QUEUE_KEY BUILD_QUEUE_SELF BUILD_QUEUE_MODE BUILD_QUEUE_WAITER BUIL
 
 # shellcheck disable=SC2329 # invoked by trap
 cleanup_outer() {
-    rm -f "$marker" "$marker.peak" "$dir/wait.$$"
+    rm -f "$marker" "$marker.peak" "$marker.peak.reason" "$dir/wait.$$"
     if [ -f "$dir/holder.gate" ] && [ "$(sed -n 's/^pid=//p' "$dir/holder.gate" 2>/dev/null || true)" = "$$" ]; then
         rm -f "$dir/holder.gate"
     fi

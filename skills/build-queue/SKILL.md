@@ -40,7 +40,8 @@ In a long script or a chain (`a && b && c`), wrap only the heavy step inside it:
 A slot is held for the job's whole run, so a shorter job frees it sooner.
 
 - While iterating, run the narrowest test that covers the change (`swift test --filter LoginTests`, `bun test login`). Run the full suite once, before you report done.
-- Split long verify loops, sweeps, benchmarks, and multi-device runs into chunks of about 5 to 20 minutes (by filter, shard, or single target), each its own `build-queue` run, and record progress between chunks. Never hold a slot over an hour or chain two heavy scripts in one wrapped call.
+- A job is stopped after 30 minutes in its slot (`BUILD_QUEUE_MAX_HOLD`) or after 10 minutes with no CPU anywhere in its process tree (`BUILD_QUEUE_STALL`, a hung download or prompt), with the reason on stderr. Keep network-only steps (downloads, `pod install` fetching artifacts) outside `build-queue`.
+- Split long verify loops, sweeps, benchmarks, and multi-device runs into chunks of about 5 to 20 minutes (by filter, shard, or single target), each its own `build-queue` run, and record progress between chunks. Never chain two heavy scripts in one wrapped call.
 - After Android work, `./gradlew --stop` returns the daemons' memory to other jobs.
 - `build-queue --log` shows each job's duration, peak memory and free memory at start. A job that runs long but stays small can drop `--solo`; one that peaks near the machine's memory needs it. Out-of-tree daemons (Gradle, Kotlin, `XCBBuildService`, Simulator) are not counted in `peak_mb`, so keep those `--solo`.
 

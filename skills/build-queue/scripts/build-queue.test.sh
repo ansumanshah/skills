@@ -4,6 +4,9 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bq=$here/build-queue
+# Isolate from any user-configured BUILD_QUEUE_* environment variables.
+unset BUILD_QUEUE_SLOTS BUILD_QUEUE_MIN_FREE BUILD_QUEUE_JOBS BUILD_QUEUE_TIMEOUT \
+    BUILD_QUEUE_XCODE_CACHE BUILD_QUEUE_MAX_HOLD BUILD_QUEUE_STALL BUILD_QUEUE_HELD BUILD_QUEUE_COLD_MIN
 BUILD_QUEUE_STATE_DIR=$(mktemp -d); export BUILD_QUEUE_STATE_DIR
 BUILD_QUEUE_FAKE_FREE=30; export BUILD_QUEUE_FAKE_FREE  # real memory must not decide the timing tests; 30% allows two jobs, not three
 trap 'rm -rf "$BUILD_QUEUE_STATE_DIR"' EXIT
@@ -193,5 +196,30 @@ echo "$out" | grep -q 'broken build symlink' || fail "missing broken symlink mes
 ln -s "$BUILD_QUEUE_STATE_DIR/missing-gradle" "$badpkg/build"
 set +e; out=$(cd "$badpkg" && "$bq" --timeout 10 "$bin/gradlew" test 2>&1); c73g=$?; set -e
 [ "$c73g" -eq 73 ] || fail "broken gradle build symlink exited $c73g, want 73"
+
+# A job that holds its slot too long, or whose process tree stops using CPU, is stopped with a reason.
+set +e; out=$(BUILD_QUEUE_STALL=3 "$bq" sleep 60 2>&1); cs=$?; set -e
+[ "$cs" -ne 0 ] || fail "stalled job was not stopped"
+echo "$out" | grep -q 'used no CPU' || fail "missing stall message: $out"
+set +e; out=$(BUILD_QUEUE_STALL=0 BUILD_QUEUE_MAX_HOLD=3 "$bq" sh -c 'while :; do :; done' 2>&1); ch=$?; set -e
+[ "$ch" -ne 0 ] || fail "over-long job was not stopped"
+echo "$out" | grep -q 'held its slot over 3s' || fail "missing hold message: $out"
+[ "$("$bq" --status)" = free ] || fail "stopped job left its slot held"
+
+# Cancelling a wrapped wrapper-shell job signals its grandchildren too.
+gpid_file=$BUILD_QUEUE_STATE_DIR/grandchild.pid
+# shellcheck disable=SC2016 # expanded by the inner shell
+"$bq" sh -c 'sleep 30 & echo $! >"'"$gpid_file"'"; wait' >/dev/null 2>&1 &
+parent_bq=$!
+n=0; until [ -s "$gpid_file" ] && "$bq" --status | grep -q 'slot 0: held'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "grandchild test job never started"; done
+holder_pid=$(sed -n 's/^pid=//p' "$BUILD_QUEUE_STATE_DIR/holder.0")
+gpid=$(cat "$gpid_file")
+kill -TERM "$holder_pid" 2>/dev/null || true
+wait "$parent_bq" 2>/dev/null || true
+sleep 0.5
+if kill -0 "$gpid" 2>/dev/null; then
+    kill -KILL "$gpid" 2>/dev/null || true
+    fail "grandchild pid $gpid survived cancel"
+fi
 
 echo "ok: build-queue"
