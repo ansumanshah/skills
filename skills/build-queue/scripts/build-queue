@@ -4,8 +4,8 @@
 #
 #   build-queue [options] <command> [args...]   run it in a free slot
 #   build-queue --solo <command> [args...]      run it alone (Xcode, Gradle, VM, E2E)
-#   build-queue --status                        free (exit 0) or who holds what (exit 1)
-#   build-queue --log [n]                       last n runs and skips, with peak memory (default 20)
+#   build-queue --status | status               free (exit 0) or who holds what (exit 1)
+#   build-queue --log [n] | log [n]             last n runs and skips, with peak memory (default 20)
 #
 # Options (before the command):
 #   --solo             wait for every slot and run alone
@@ -73,11 +73,39 @@ lock_exec() {
 
 free() { lock_exec 0 "$1" true 2>/dev/null; }
 
+# Remove orphaned marker and wait files left by SIGKILLed processes.
+prune_stale() {
+    for f in "$dir"/.ran.* "$dir"/wait.*; do
+        [ -f "$f" ] || continue
+        base=${f##*/}
+        case $base in
+        .ran.*.peak) pid=${base#.ran.}; pid=${pid%.peak} ;;
+        .ran.*) pid=${base#.ran.} ;;
+        wait.*) pid=${base#wait.} ;;
+        *) continue ;;
+        esac
+        case $pid in '' | *[!0-9]*) continue ;; esac
+        kill -0 "$pid" 2>/dev/null || rm -f "$f"
+    done
+    if [ -f "$dir/holder.gate" ] && [ -z "$(live_holder_pid "$dir/holder.gate")" ]; then
+        rm -f "$dir/holder.gate"
+    fi
+}
+
+# Read a live PID from a holder file; prints nothing if missing or dead.
+live_holder_pid() {
+    [ -f "$1" ] || return 0
+    hp=$(sed -n 's/^pid=//p' "$1" 2>/dev/null || true)
+    if [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null; then
+        printf '%s' "$hp"
+    fi
+}
+
 # Prints "slot 1: held 2m10s by pid 123 in ~/code/app: just e2e" for one busy slot.
 describe_slot() {
     holder=$dir/holder.$1
-    pid=$(sed -n 's/^pid=//p' "$holder" 2>/dev/null || true)
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    pid=$(live_holder_pid "$holder")
+    if [ -n "$pid" ]; then
         started=$(sed -n 's/^started=//p' "$holder" 2>/dev/null || true)
         # The job can end between reads; an empty start time must not break the arithmetic under set -e.
         case $started in '' | *[!0-9]*) printf 'slot %s: held by pid %s (just finishing)\n' "$1" "$pid"; return ;; esac
@@ -87,18 +115,49 @@ describe_slot() {
             "$(sed -n 's/^checkout=//p' "$holder" | sed "s|^$HOME|~|")" \
             "$(sed -n 's/^command=//p' "$holder")" "$long"
     else
-        printf 'slot %s: held by a job that is starting or ran without build-queue\n' "$1"
+        gpid=$(live_holder_pid "$dir/holder.gate")
+        if [ -n "$gpid" ]; then
+            printf 'slot %s: reserved for waiting solo pid %s\n' "$1" "$gpid"
+        else
+            printf 'slot %s: held by a job that is starting or ran without build-queue\n' "$1"
+        fi
     fi
 }
 
-# Every busy slot on one line each, plus a waiting solo job. Empty when all is free.
+# Every busy slot on one line each, plus any waiting solo job and queued slot waiters. Empty when all is free.
 describe() {
     i=0
     while [ "$i" -lt "$slots" ]; do
         free "$dir/slot.$i" || describe_slot "$i"
         i=$((i + 1))
     done
-    free "$gate" || echo 'a solo job is waiting for the slots or running'
+    if ! free "$gate"; then
+        gpid=$(live_holder_pid "$dir/holder.gate")
+        if [ -n "$gpid" ]; then
+            gstarted=$(sed -n 's/^started=//p' "$dir/holder.gate" 2>/dev/null || true)
+            case $gstarted in
+            '' | *[!0-9]*)
+                printf 'solo waiting by pid %s in %s: %s\n' "$gpid" \
+                    "$(sed -n 's/^checkout=//p' "$dir/holder.gate" | sed "s|^$HOME|~|")" \
+                    "$(sed -n 's/^command=//p' "$dir/holder.gate")" ;;
+            *)
+                gs=$(( $(date +%s) - gstarted ))
+                printf 'solo waiting %dm%02ds by pid %s in %s: %s\n' $((gs / 60)) $((gs % 60)) "$gpid" \
+                    "$(sed -n 's/^checkout=//p' "$dir/holder.gate" | sed "s|^$HOME|~|")" \
+                    "$(sed -n 's/^command=//p' "$dir/holder.gate")" ;;
+            esac
+        elif [ -z "$(live_holder_pid "$dir/holder.0")" ]; then
+            echo 'a solo job is waiting for the slots or running'
+        fi
+    fi
+    waiting=0
+    for wf in "$dir"/wait.*; do
+        [ -f "$wf" ] || continue
+        wpid=${wf##*.}
+        case $wpid in '' | *[!0-9]*) continue ;; esac
+        if kill -0 "$wpid" 2>/dev/null; then waiting=$((waiting + 1)); else rm -f "$wf"; fi
+    done
+    [ "$waiting" -eq 0 ] || printf 'queued: %s slot job(s) waiting\n' "$waiting"
 }
 
 case ${1:-} in
@@ -116,9 +175,17 @@ case ${1:-} in
         sleep 2
     done
     exit 0 ;;
---status) busy=$(describe); if [ -z "$busy" ]; then echo free; exit 0; fi; echo "$busy"; exit 1 ;;
+--status) prune_stale; busy=$(describe); if [ -z "$busy" ]; then echo free; exit 0; fi; echo "$busy"; exit 1 ;;
+status)
+    if [ $# -eq 1 ]; then
+        prune_stale; busy=$(describe); if [ -z "$busy" ]; then echo free; exit 0; fi; echo "$busy"; exit 1
+    fi ;;
 --log) case ${2:-20} in '' | *[!0-9]*) echo 'build-queue: --log takes a whole number' >&2; exit 64 ;; esac
     { head -1 "$log"; tail -n +2 "$log" | tail -n "${2:-20}"; } | column -t -s "$(printf '\t')"; exit 0 ;;
+log)
+    if [ $# -eq 1 ] || { [ $# -eq 2 ] && case $2 in '' | *[!0-9]*) false ;; *) true ;; esac; }; then
+        { head -1 "$log"; tail -n +2 "$log" | tail -n "${2:-20}"; } | column -t -s "$(printf '\t')"; exit 0
+    fi ;;
 esac
 
 solo=0
@@ -148,6 +215,16 @@ slot)
     fi
     exec "$@" ;;
 esac
+
+# Fail fast before queuing if the target command is missing or not executable.
+case $1 in
+*/*)
+    if [ ! -e "$1" ]; then printf 'build-queue: command not found: %s\n' "$1" >&2; exit 127; fi
+    if [ ! -x "$1" ] || [ -d "$1" ]; then printf 'build-queue: not executable: %s\n' "$1" >&2; exit 126; fi ;;
+*)
+    if ! command -v "$1" >/dev/null 2>&1; then printf 'build-queue: command not found: %s\n' "$1" >&2; exit 127; fi ;;
+esac
+prune_stale
 
 # Free memory as a whole percent: macOS memory_pressure, Linux /proc/meminfo, or 100 as fallback.
 free_pct() {
@@ -200,9 +277,22 @@ if [ "${1##*/}" = swift ]; then
             prev=$a
         done
         p=$(cd "$p" 2>/dev/null && pwd -P) || p=$PWD
-        case $s in '') pkg_key=$p/.build ;; /*) pkg_key=$s ;; *) pkg_key=$PWD/$s ;; esac ;;
+        case $s in '') pkg_key=$p/.build ;; /*) pkg_key=$s ;; *) pkg_key=$PWD/$s ;; esac
+        if [ -L "$pkg_key" ] && [ ! -d "$pkg_key" ]; then
+            printf 'build-queue: broken build symlink %s -> %s (target directory missing)\n' "$pkg_key" "$(readlink "$pkg_key" 2>/dev/null || echo '?')" >&2
+            exit 73
+        fi ;;
     esac
 fi
+case ${1##*/} in
+gradlew | gradle)
+    for bdir in build .gradle; do
+        if [ -L "$bdir" ] && [ ! -d "$bdir" ]; then
+            printf 'build-queue: broken build symlink %s -> %s (target directory missing)\n' "$PWD/$bdir" "$(readlink "$bdir" 2>/dev/null || echo '?')" >&2
+            exit 73
+        fi
+    done ;;
+esac
 same_pkg() {
     [ -n "$pkg_key" ] || return 1
     for h in "$dir"/holder.*; do
@@ -240,9 +330,12 @@ xcodebuild)
     if [ "$xcode_build_action" -eq 1 ]; then
         has COMPILATION_CACHE_ENABLE_CACHING "$@" || set -- "$@" COMPILATION_CACHE_ENABLE_CACHING=YES
         # Xcode keeps this cache inside DerivedData, so worktrees and clean builds only share it from a folder outside.
+        # Skip if the parent folder is absent (e.g. an unmounted external drive) so builds still run.
         if [ -n "${BUILD_QUEUE_XCODE_CACHE:-}" ]; then
             case $BUILD_QUEUE_XCODE_CACHE in /*) ;; *) echo 'build-queue: BUILD_QUEUE_XCODE_CACHE must be an absolute path' >&2; exit 64 ;; esac
-            has COMPILATION_CACHE_CAS_PATH "$@" || set -- "$@" "COMPILATION_CACHE_CAS_PATH=$BUILD_QUEUE_XCODE_CACHE"
+            if [ -d "$(dirname "$BUILD_QUEUE_XCODE_CACHE")" ]; then
+                has COMPILATION_CACHE_CAS_PATH "$@" || set -- "$@" "COMPILATION_CACHE_CAS_PATH=$BUILD_QUEUE_XCODE_CACHE"
+            fi
         fi
     fi ;;
 gradlew | gradle)
@@ -316,12 +409,14 @@ queued=$(date +%s)
 run='
     queued=$1 dir=$2 log=$3 marker=$4 held=$5; : >"$marker"; shift 5
     rm -f "$dir/wait.$BUILD_QUEUE_WAITER"  # running now, no longer waiting
+    [ "$BUILD_QUEUE_MODE" != solo ] || rm -f "$dir/holder.gate"
     start=$(date +%s); waited=$((start - queued))
     [ "$waited" -eq 0 ] || echo "build-queue: started after waiting ${waited}s" >&2
     for i in $held; do
         printf "pid=%s\nstarted=%s\ncheckout=%s\ncommand=%s\nkey=%s\n" "$$" "$start" "$BUILD_QUEUE_PWD" "$BUILD_QUEUE_ORIG_CMD" "$BUILD_QUEUE_KEY" >"$dir/holder.$i"
     done
-    trap "for i in $held; do rm -f \"$dir/holder.\$i\"; done" EXIT
+    sampler=""
+    trap "for i in $held; do rm -f \"$dir/holder.\$i\"; done; [ -z \"\$sampler\" ] || kill \"\$sampler\" 2>/dev/null; rm -f \"$marker.peak\"" EXIT
     BUILD_QUEUE_HELD=$BUILD_QUEUE_MODE "$@" <&0 &
     child=$!
     "$BUILD_QUEUE_SELF" --sample "$child" "$marker.peak" </dev/null >/dev/null 2>&1 &
@@ -387,6 +482,18 @@ BUILD_QUEUE_REPO_ROOTS=$repo_roots
 BUILD_QUEUE_KEY=$pkg_key
 export BUILD_QUEUE_KEY BUILD_QUEUE_SELF BUILD_QUEUE_MODE BUILD_QUEUE_WAITER BUILD_QUEUE_ORIG_CMD BUILD_QUEUE_PWD BUILD_QUEUE_REPO_ROOTS
 
+# shellcheck disable=SC2329 # invoked by trap
+cleanup_outer() {
+    rm -f "$marker" "$marker.peak" "$dir/wait.$$"
+    if [ -f "$dir/holder.gate" ] && [ "$(sed -n 's/^pid=//p' "$dir/holder.gate" 2>/dev/null || true)" = "$$" ]; then
+        rm -f "$dir/holder.gate"
+    fi
+}
+trap cleanup_outer EXIT
+trap 'cleanup_outer; exit 130' INT
+trap 'cleanup_outer; exit 143' TERM
+trap 'cleanup_outer; exit 129' HUP
+
 set +e
 if [ "$solo" -eq 1 ]; then
     # First let plain jobs that queued earlier go: a stream of solo jobs must not starve them.
@@ -404,6 +511,9 @@ if [ "$solo" -eq 1 ]; then
     # shellcheck disable=SC2016 # expanded by the inner sh
     # Each lock waits only for what is left of the one deadline, so BUILD_QUEUE_TIMEOUT bounds the whole wait.
     nest='s=$1 dir=$2 slots=$3 end=$4 i=$5; shift 5
+        if [ "$i" -eq 0 ]; then
+            printf "pid=%s\nstarted=%s\ncheckout=%s\ncommand=%s\n" "$BUILD_QUEUE_WAITER" "$(date +%s)" "$BUILD_QUEUE_PWD" "$BUILD_QUEUE_ORIG_CMD" >"$dir/holder.gate"
+        fi
         [ "$i" -lt "$slots" ] || exec "$@"
         t=$((end - $(date +%s))); [ "$t" -gt 0 ] || t=0
         if [ "$BUILD_QUEUE_LOCKER" = lockf ]; then
@@ -423,7 +533,6 @@ else
     status=75
     # Register as waiting, so a solo job that queues later lets this one go first.
     printf '%s\n' "$queued" >"$dir/wait.$$"
-    trap 'rm -f "$dir/wait.$$"' EXIT
     told=0 told_pkg=0
     while :; do
         pct=$(free_pct)
@@ -456,6 +565,7 @@ else
         [ "$(date +%s)" -lt "$deadline" ] || break
         sleep 1
     done
+    rm -f "$dir/wait.$$"
 fi
 ran=0; [ ! -f "$marker" ] || ran=1; rm -f "$marker"
 # lockf/flock exits 75 (EX_TEMPFAIL) when the wait timed out; the marker proves whether the job ran.

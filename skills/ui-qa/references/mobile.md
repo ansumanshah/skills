@@ -16,6 +16,7 @@
 
 ## Rules
 
+- Run checks on simulators/emulators first; use physical devices only for checks that require real hardware (USB, camera, sensors, hardware-only signing or networking).
 - Don't mix tools mid-flow on one device: refs and aliases are per tool and go stale on any other tool's action.
 - Android: `adb` for install, logcat and shell only. Drive the UI through agent-device or sim-use.
 - Real-keyboard, visualViewport and momentum behaviour in web pages needs Simulator Safari through agent-device, not browser emulation.

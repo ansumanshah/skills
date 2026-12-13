@@ -15,8 +15,9 @@ Delete only what is merged or can be regenerated: build output, caches, logs, te
 
 ```sh
 git fetch --prune
-git status --short; git worktree list --porcelain; git branch -vv
+git status --short; git worktree list --porcelain; git branch -vv; git stash list
 git log --oneline main..<branch>                 # per branch: commits not on main
+git stash show --stat stash@{N}                  # per stash: inspect before recommending keep or drop
 git -C <worktree> status --short                 # per worktree: uncommitted work
 git -C <worktree> status --short --ignored       # per worktree: ignored files, which worktree removal deletes too
 gh pr list --state merged --head <branch> --json number,mergedAt   # squash or rebase merges git cannot see
@@ -25,11 +26,11 @@ git clean -ndX | head -50                        # ignored files a clean would r
 du -sh <candidate dirs> 2>/dev/null              # sizes, for the list in step 4
 ```
 
-When the user asks what takes space or wants the size table, read [size survey](references/size-survey.md) for the commands and table. Give each row one verdict: "safe" (delete), "deep clean only" (needs the user's ask) or "keep" (report only).
+Always include the size table from [size survey](references/size-survey.md), including any symlinked build or cache targets (since `du -sh .` does not follow symlinks). Give each row one verdict: "safe" (delete), "deep clean only" (needs the user's ask) or "keep" (report only).
 
-A branch counts as merged when `git branch --merged main` lists it, or when its PR merged and `git diff main...<branch>` is empty or already on main.
+A branch counts as merged when `git branch --merged main` lists it, or when its PR merged and `git diff main...<branch>` is empty or already on main. For every unmerged branch and every stash, inspect its commits or diff and recommend keep or drop with a one-line reason so the user only has to approve, never guess.
 
-Done when you have a table of each worktree and branch marked merged, unmerged (with commit count) or dirty, plus the size table if asked. Show it to the user before changing anything. When the user only asked what takes space, stop here.
+Done when you have a table of each worktree, branch (merged, unmerged with commit count, or dirty), stash (with keep/drop verdict and reason), and folder sizes (repo plus symlinked caches). Show it to the user before changing anything. When the user only asked what takes space, stop here.
 
 ## 2. Merge finished work to main
 
@@ -72,4 +73,4 @@ Done when the cleared directories are gone and `git status --short` shows no del
 
 ## 5. Report
 
-One short block: branches merged (with tip SHA), worktrees and branches removed, space freed (`du -sh .` before and after), and what was kept and why (unmerged, dirty, in use, `.keep`). If you cleared build output, say that the next build starts cold and give its command.
+One short block with concrete proof from fresh checks: branches merged (with tip SHA), worktrees and branches removed, stashes kept or dropped, and what was kept and why (unmerged, dirty, in use, `.keep`). End with the verified state (`git worktree list`, `git branch`, `git stash list`, `git status --short`), the before/after size table (repo plus any symlinked cache targets), and any leftover delegate records or idle agent sessions worth pruning or archiving. If you cleared build output, say that the next build starts cold and give its command.

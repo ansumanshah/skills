@@ -22,11 +22,11 @@ build-queue bun run test
 
 | Wrap with | Jobs |
 |---|---|
-| `build-queue --solo` | Xcode builds and tests, Gradle, Expo prebuild/run, Cargo release builds, VM or emulator boots, full E2E or simulator suites |
-| `build-queue` | SwiftPM builds and tests, a full JS/TS or Go test suite, Tauri dev builds, packaging, benchmarks |
-| nothing | edits, `git`, linters, typechecks, a single fast test, read-only commands, QA sessions, orchestration scripts, agent loops |
+| `build-queue --solo` | Xcode builds and tests, Gradle, Expo prebuild/run, Cargo release builds, VM or emulator boots, full E2E or simulator suites, timing-sensitive benchmarks or CI suites that flake under CPU contention |
+| `build-queue` | SwiftPM builds and tests, a full JS/TS or Go test suite, Cargo dev builds/tests, Tauri dev builds, packaging |
+| nothing | edits, `git`, linters, typechecks, a single fast (<2s) check, read-only commands, QA sessions, orchestration scripts, agent loops |
 
-In a long script or a chain (`a && b && c`), wrap only the heavy step inside it: `prep && build-queue --solo ./gradlew test && report`. If a wrapped script calls `build-queue` again internally, it passes straight through without taking a second slot (except nesting `--solo` inside a slot job, which exits `64` instead of deadlocking).
+In a long script or a chain (`a && b && c`), wrap only the heavy step inside it: `prep && build-queue --solo ./gradlew test && report`. Put environment variables before `build-queue` (`FOO=1 build-queue swift test`) and avoid wrapping commands in `bash -c`, which hides the tool from parallelism caps and caches and encourages bundling multiple heavy steps into one hold. If a wrapped script calls `build-queue` again internally, it passes straight through without taking a second slot (except nesting `--solo` inside a slot job, which waits for a slot and then exits `64` instead of deadlocking: pass `--solo` on the outer call or let the script call `build-queue` itself).
 
 ## Caps and caches
 
@@ -40,6 +40,7 @@ In a long script or a chain (`a && b && c`), wrap only the heavy step inside it:
 A slot is held for the job's whole run, so a shorter job frees it sooner.
 
 - While iterating, run the narrowest test that covers the change (`swift test --filter LoginTests`, `bun test login`). Run the full suite once, before you report done.
+- Split long verify loops, sweeps, benchmarks, and multi-device runs into chunks of about 5 to 20 minutes (by filter, shard, or single target), each its own `build-queue` run, and record progress between chunks. Never hold a slot over an hour or chain two heavy scripts in one wrapped call.
 - After Android work, `./gradlew --stop` returns the daemons' memory to other jobs.
 - `build-queue --log` shows each job's duration, peak memory and free memory at start. A job that runs long but stays small can drop `--solo`; one that peaks near the machine's memory needs it. Out-of-tree daemons (Gradle, Kotlin, `XCBBuildService`, Simulator) are not counted in `peak_mb`, so keep those `--solo`.
 
@@ -63,8 +64,8 @@ Never retry in a loop, and never kill a holder.
 ## Inspect
 
 ```bash
-build-queue --status   # "free" (exit 0), or who holds each slot (exit 1)
-build-queue --log 10   # last 10 runs: started, waited, duration, exit, peak_mb, free_pct, mode, cold, checkout, command
+build-queue --status   # "free" (exit 0), or holders, waiting solo job, and queued count (exit 1); `build-queue status` also works
+build-queue --log 10   # last 10 runs: started, waited, duration, exit, peak_mb, free_pct, mode, cold, checkout, command; `build-queue log 10` also works
 ```
 
-The kernel drops a slot when its job exits, so a crashed agent never leaves it stuck. A waiting `--solo` job stops new jobs from starting, so it is not starved. `BUILD_QUEUE_SLOTS=2` drops the third slot on a small machine.
+The kernel drops a slot when its job exits, so a crashed agent never leaves it stuck. Missing or non-executable commands fail fast (exit `127` / `126`) before queuing. A waiting `--solo` job stops new jobs from starting, so it is not starved. `BUILD_QUEUE_SLOTS=2` drops the third slot on a small machine.

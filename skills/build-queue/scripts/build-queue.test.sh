@@ -73,6 +73,7 @@ for tool in xcodebuild gradlew swift; do printf '#!/bin/sh\necho "$*"\n' >"$bin/
 [ "$(BUILD_QUEUE_JOBS=3 "$bq" "$bin/xcodebuild" -exportArchive -exportPath build)" = "-exportArchive -exportPath build" ] || fail "a flag value named like an action got build flags"
 [ "$(BUILD_QUEUE_JOBS=3 "$bq" "$bin/xcodebuild" -scheme test -quiet build)" = "-scheme test -quiet build COMPILATION_CACHE_ENABLE_CACHING=YES -jobs 3" ] || fail "a scheme named test was read as the test action"
 [ "$(BUILD_QUEUE_XCODE_CACHE=/c "$bq" --solo "$bin/xcodebuild" build)" = "build COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=/c" ] || fail "shared Xcode cache folder not passed"
+[ "$(BUILD_QUEUE_XCODE_CACHE=/nonexistent-mount-xyz/cache "$bq" --solo "$bin/xcodebuild" build)" = "build COMPILATION_CACHE_ENABLE_CACHING=YES" ] || fail "unmounted Xcode cache parent was passed"
 if BUILD_QUEUE_XCODE_CACHE=rel/c "$bq" --solo "$bin/xcodebuild" build >/dev/null 2>&1; then fail "a relative Xcode cache folder was accepted"; fi
 [ "$(BUILD_QUEUE_JOBS=3 "$bq" "$bin/xcodebuild" build)" = "build COMPILATION_CACHE_ENABLE_CACHING=YES -jobs 3" ] || fail "xcodebuild build got test worker flag"
 [ "$(BUILD_QUEUE_JOBS=3 "$bq" "$bin/xcodebuild" test-without-building)" = "test-without-building -jobs 3 -maximum-parallel-testing-workers 2" ] || fail "xcodebuild test-without-building not capped"
@@ -140,7 +141,57 @@ other=$BUILD_QUEUE_STATE_DIR/other-dir; mkdir -p "$other"
 
 # Verify log has header + all expected runs and skips.
 rows=$("$bq" --log 100 | wc -l)
-[ "$rows" -eq 54 ] || fail "log should hold header + 53 rows, has $rows"
+[ "$rows" -eq 55 ] || fail "log should hold header + 54 rows, has $rows"
 [ "$(grep -c "$(printf '\tskip\t')" "$BUILD_QUEUE_STATE_DIR/log.tsv")" -eq 6 ] || fail "skips are not logged"
 grep -q "$(printf '\tsolo\t')" "$BUILD_QUEUE_STATE_DIR/log.tsv" || fail "solo runs are not marked"
+
+# Shorthands without -- (status, log) work and never queue or pollute log.tsv.
+[ "$("$bq" status)" = free ] || fail "status shorthand did not report free"
+[ "$("$bq" log 100 | wc -l)" -eq 55 ] || fail "log shorthand row count mismatch"
+
+# Missing or non-executable command fails fast before queuing (no wait, no log row).
+"$bq" --solo sleep 3 & s=$!
+holders 2 || fail "solo holder not ready for fast-fail test"
+t0=$(date +%s)
+set +e; "$bq" --timeout 10 nonexistent_cmd_xyz_999 2>/dev/null; c127=$?; set -e
+t1=$(date +%s)
+[ "$c127" -eq 127 ] || fail "missing command exited $c127, want 127"
+[ $((t1 - t0)) -lt 3 ] || fail "missing command waited in queue ($((t1 - t0))s)"
+nonexec=$BUILD_QUEUE_STATE_DIR/not-exec.sh; : >"$nonexec"
+set +e; "$bq" --timeout 10 "$nonexec" 2>/dev/null; c126=$?; set -e
+[ "$c126" -eq 126 ] || fail "non-executable command exited $c126, want 126"
+wait "$s"
+
+# Waiting solo job is identified by --status while draining slots, and queued waiters are counted.
+"$bq" sleep 5 & a=$!
+n=0; until "$bq" --status | grep -q 'slot 0: held .*sleep 5'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "slot 0 holder not ready"; done
+"$bq" sleep 6 & b=$!
+n=0; until "$bq" --status | grep -q 'slot 1: held .*sleep 6'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "slot 1 holder not ready"; done
+kill "$a" 2>/dev/null || true; wait "$a" 2>/dev/null || true  # free slot 0 while slot 1 stays held
+BUILD_QUEUE_TIMEOUT=10 "$bq" --solo sleep 1 2>/dev/null & s=$!
+n=0; until "$bq" --status | grep -q 'slot 0: reserved for waiting solo'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "solo did not reserve slot 0"; done
+BUILD_QUEUE_TIMEOUT=10 "$bq" true 2>/dev/null & q=$!
+n=0; until "$bq" --status | grep -q 'queued: 1 slot job(s) waiting'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "queued waiter not counted"; done
+drain_out=$("$bq" --status || true)
+echo "$drain_out" | grep -q 'solo waiting .*sleep 1' || fail "waiting solo not named in status: $drain_out"
+kill "$b" 2>/dev/null || true; wait "$b" 2>/dev/null || true
+wait "$s" "$q"
+
+# Stale .ran.* and wait.* files from dead PIDs are pruned on --status.
+: >"$BUILD_QUEUE_STATE_DIR/.ran.999999"
+: >"$BUILD_QUEUE_STATE_DIR/.ran.999999.peak"
+echo 1 >"$BUILD_QUEUE_STATE_DIR/wait.999999"
+[ "$("$bq" --status)" = free ] || fail "stale wait file made status busy"
+[ -z "$(find "$BUILD_QUEUE_STATE_DIR" -name '.ran.*' -o -name 'wait.*')" ] || fail "stale marker/wait files not pruned"
+
+# Broken build symlink for swift or gradle fails fast (exit 73) before queuing.
+badpkg=$BUILD_QUEUE_STATE_DIR/badpkg; mkdir -p "$badpkg"
+ln -s "$BUILD_QUEUE_STATE_DIR/missing-target" "$badpkg/.build"
+set +e; out=$("$bq" --timeout 10 "$bin/swift" test --package-path "$badpkg" 2>&1); c73=$?; set -e
+[ "$c73" -eq 73 ] || fail "broken swift .build symlink exited $c73, want 73"
+echo "$out" | grep -q 'broken build symlink' || fail "missing broken symlink message: $out"
+ln -s "$BUILD_QUEUE_STATE_DIR/missing-gradle" "$badpkg/build"
+set +e; out=$(cd "$badpkg" && "$bq" --timeout 10 "$bin/gradlew" test 2>&1); c73g=$?; set -e
+[ "$c73g" -eq 73 ] || fail "broken gradle build symlink exited $c73g, want 73"
+
 echo "ok: build-queue"

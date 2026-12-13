@@ -44,7 +44,7 @@ delegate open
 - Codex: implementation and test loops. Sandboxed, no network by default. Leave `--model` out for the default.
 - Claude Code: independent review, and any lane that must run a build Codex's sandbox blocks, such as SwiftPM or xcodebuild. Models: `sonnet` (default), `opus`, `haiku`. Set `fallback_model` if overload is likely.
 - Gemini CLI: fast second-opinion reviews, large-context repo exploration, parallel implementation. Models: `auto` (default), `pro`, `flash`.
-- Antigravity (`agy`): fast second-opinion reviews and autonomous turns. Leave `--model` out for the default.
+- Antigravity (`agy`): fast second-opinion reviews, read-only code investigations (`"sandbox": "read-only"`), and autonomous turns. Leave `--model` out for the default, or run `agy models` to pick a specific model ID.
 - Review with a different backend or a fresh session from the one that wrote the code.
 
 Pick the cheapest model that can do the task. Light model (`haiku`, `flash`) for lookups, test runs, summaries and mechanical edits; the default model for routine implementation and review; the strongest (`opus`, `pro`) for hard design, tricky debugging and changes that must not break. Move up one step when a model falls short instead of rerunning it.
@@ -57,7 +57,7 @@ One file per lane, in this order. The tool adds its standing rules and any `shar
 2. Files to read first.
 3. Numbered deliverables, each checkable.
 4. Allowlist: the only files the lane may change.
-5. The check that proves the work done, run as `delegate build -- <cmd>` (`delegate build --solo -- <cmd>` for Xcode, Gradle and E2E). With `build-queue` installed this shares its machine-wide slots; otherwise delegate keeps two build slots of its own.
+5. The check that proves the work done, run as `delegate build -- <cmd>` (`delegate build --solo -- <cmd>` for Xcode, Gradle and E2E). With `build-queue` installed this shares its machine-wide slots; otherwise delegate keeps two build slots of its own. For read-only investigation batches on a shared machine, explicitly tell lanes not to build, test, benchmark, or start daemons so heavy checks stay in the lead session.
 6. Report rule: status `needs_input` with questions if a decision is the user's, `partial` if items are left.
 
 Put text every lane shares in one `shared_context` file. The same prefix across lanes means cached input tokens.
@@ -86,9 +86,9 @@ delegate continue NAME "fix findings 1 and 3" --root ROOT
 delegate stop NAME --root ROOT
 ```
 
-Prefer `continue` to a new lane for follow-ups. The session keeps its context, so it does not re-read the repo. A read-only lane stays read-only: start `task --write` to make changes.
+Prefer `continue` to a new lane for follow-ups. The session keeps its context, so it does not re-read the repo. A read-only lane stays read-only: start `task --write` to make changes. Monitor a batch with one background `delegate wait` instead of polling `delegate status` in a loop.
 
-Read [batch and safety](references/batch-and-safety.md) when choosing a `root`, setting `sandbox`, `network` or `lean`, or using a backend other than Codex for writes.
+Read [batch and safety](references/batch-and-safety.md) when choosing a `root`, setting `sandbox`, `network`, `lean` or `idle_timeout`, troubleshooting retries/rate limits/failed lanes, or using a backend other than Codex for writes.
 
 ## Verify
 
@@ -102,9 +102,4 @@ Never trust a lane's own report. Read the diff. Merge lanes into an integration 
 - Do not set `trust_hooks` or `"network": true` unless the user asks for it. Codex lanes run with no network by default, and `.git` is read-only, so the lead commits.
 - Claude, Gemini and Antigravity lanes have no OS sandbox or network limit. Use them only on repos the user trusts.
 
-## Limits
-
-- Capacity or overload retries wait 60, 120, 240 and 480 seconds, then the lane ends `failed`.
-- A usage or rate limit ends the lane `limited` with no retry. `detail` names the provider and the reset time when it is known. Resume with `continue` after the reset.
-- A lane with no output for an hour is killed and ends `failed`. Change it with `idle_timeout` in seconds; `0` disables it. A lane whose driver dies also ends `failed` the next time `status` or `wait` runs. `continue` resumes either one.
-- A lane that ends `failed` usually has no report, and any report it left may be stale. Read `stderr.log` and `events.jsonl` in its state folder.
+Retries, rate limits, idle timeouts, and recovering failed lanes are documented in [batch and safety](references/batch-and-safety.md#limits-and-recovery).

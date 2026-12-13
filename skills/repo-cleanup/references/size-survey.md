@@ -6,6 +6,7 @@ du -sh -- * .[!.]* 2>/dev/null | sort -rh | head -15            # biggest top-le
 git ls-files -oi --exclude-standard --directory -z | xargs -0 -r du -sh 2>/dev/null | sort -rh | head -20   # ignored: build output, caches, deps
 git ls-files -o --exclude-standard --directory -z | xargs -0 -r du -sh 2>/dev/null | sort -rh | head -10    # untracked, not ignored: user files
 git count-objects -vH                                           # .git itself (size-pack)
+find . -maxdepth 4 -type l -not -path './.git/*' 2>/dev/null | while read -r l; do t=$(readlink "$l"); printf '%s -> %s\t' "$l" "$t"; du -shL "$l" 2>/dev/null || echo missing; done   # symlinked build/cache targets du -sh . misses
 ```
 
 Present a size table, biggest first, with one verdict per row:

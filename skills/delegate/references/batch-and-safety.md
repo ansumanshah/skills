@@ -16,3 +16,10 @@ Lanes start lean, without your user config, plugins or MCP servers. Lean Claude 
 - Antigravity: `"sandbox": "read-only"` runs with `--mode plan`, and `"workspace-write"` runs with `--mode auto` (and adds `--sandbox` unless `network` is requested).
 
 Only use Claude, Gemini or Antigravity lanes on repos you trust, and never give a lane credentials it could push with unless you mean to.
+
+## Limits and recovery
+
+- Capacity or overload retries wait 60, 120, 240 and 480 seconds, then the lane ends `failed`.
+- A usage or rate limit ends the lane `limited` with no retry. `detail` names the provider and the reset time when it is known. Resume with `continue` after the reset.
+- A lane with no output for an hour is killed and ends `failed`. Change it with `idle_timeout` in seconds; `0` disables it. A lane whose driver dies also ends `failed` the next time `status` or `wait` runs. `continue` resumes either one.
+- A lane that ends `failed` usually has no report, and any report it left may be stale. Read `stderr.log` and `events.jsonl` in its state folder.
