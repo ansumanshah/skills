@@ -6,7 +6,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 bq=$here/build-queue
 # Isolate from any user-configured BUILD_QUEUE_* environment variables.
 unset BUILD_QUEUE_SLOTS BUILD_QUEUE_MIN_FREE BUILD_QUEUE_JOBS BUILD_QUEUE_TIMEOUT \
-    BUILD_QUEUE_XCODE_CACHE BUILD_QUEUE_MAX_HOLD BUILD_QUEUE_STALL BUILD_QUEUE_SOLO_MAX_HOLD BUILD_QUEUE_HELD BUILD_QUEUE_COLD_MIN
+    BUILD_QUEUE_XCODE_CACHE BUILD_QUEUE_SWIFT_CACHE BUILD_QUEUE_SEED_SWIFT SWIFTPM_MODULECACHE_OVERRIDE \
+    BUILD_QUEUE_MAX_HOLD BUILD_QUEUE_STALL BUILD_QUEUE_SOLO_MAX_HOLD BUILD_QUEUE_HELD BUILD_QUEUE_COLD_MIN
 BUILD_QUEUE_STATE_DIR=$(mktemp -d); export BUILD_QUEUE_STATE_DIR
 BUILD_QUEUE_FAKE_FREE=30; export BUILD_QUEUE_FAKE_FREE  # real memory must not decide the timing tests; 30% allows two jobs, not three
 trap 'rm -rf "$BUILD_QUEUE_STATE_DIR"' EXIT
@@ -223,15 +224,16 @@ if kill -0 "$gpid" 2>/dev/null; then
 fi
 
 # Unattended callers wait instead of skipping; a skip prints on stdout; retries keep their place.
-"$bq" sleep 12 & a=$!
-"$bq" sleep 12 & b=$!
-holders2() { n=0; while [ "$n" -lt 20 ]; do [ "$("$bq" --status | grep -c 'by pid .*sleep 12')" -ge 2 ] && return 0; sleep 0.5; n=$((n + 1)); done; return 1; }
-holders2 || fail "sleep 12 holders not ready"
+rm -f "$BUILD_QUEUE_STATE_DIR"/ticket.*
+"$bq" sleep 16 & a=$!
+"$bq" sleep 16 & b=$!
+holders2() { n=0; while [ "$n" -lt 20 ]; do [ "$("$bq" --status | grep -c 'by pid .*sleep 16')" -ge 2 ] && return 0; sleep 0.5; n=$((n + 1)); done; return 1; }
+holders2 || fail "sleep 16 holders not ready"
 "$bq" true </dev/null & w=$!
 set +e; out=$(BUILD_QUEUE_TIMEOUT=1 "$bq" true 2>/dev/null); code=$?; set -e
 [ "$code" -eq 75 ] || fail "explicit timeout exited $code, want 75"
 echo "$out" | grep -q '^build-queue: skipped after 1s' || fail "skip line missing from stdout: $out"
-tk=$(ls -t "$BUILD_QUEUE_STATE_DIR"/ticket.* | head -1); first=$(cat "$tk")
+tk=$(find "$BUILD_QUEUE_STATE_DIR" -maxdepth 1 -name 'ticket.*' | head -1); first=$(cat "$tk")
 sleep 1
 set +e; BUILD_QUEUE_TIMEOUT=1 "$bq" true >/dev/null 2>&1; set -e
 [ "$(cat "$tk")" = "$first" ] || fail "retry lost its queue time"
@@ -243,12 +245,12 @@ wait "$a" "$b"; wait "$w" || fail "unattended job never ran"
 
 # After a solo run, the next solo yields to every waiting plain job, even ones that queued after it.
 order=$BUILD_QUEUE_STATE_DIR/order2
-"$bq" --solo sleep 4 & s=$!
-sleep 1
+"$bq" --solo sleep 6 & s=$!
+n=0; until "$bq" --status | grep -q 'by pid .*sleep 6'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "solo sleep 6 not ready"; done
 BUILD_QUEUE_TIMEOUT=30 "$bq" sh -c "echo x >> '$order'" 2>/dev/null & x=$!
-sleep 1
+sleep 0.5
 BUILD_QUEUE_TIMEOUT=30 "$bq" --solo sh -c "echo solo >> '$order'" 2>/dev/null & b=$!
-sleep 1
+sleep 0.5
 BUILD_QUEUE_TIMEOUT=30 "$bq" sh -c "echo w >> '$order'" 2>/dev/null & w=$!
 wait "$s" "$x" "$b" "$w"
 [ "$(tail -1 "$order")" = solo ] || fail "solo ran before a later plain job after a solo run: $(tr '\n' ' ' <"$order")"
@@ -258,5 +260,31 @@ set +e; out=$(BUILD_QUEUE_STALL=0 BUILD_QUEUE_SOLO_MAX_HOLD=3 "$bq" --solo sh -c
 [ "$ch" -ne 0 ] || fail "over-long solo job was not stopped"
 echo "$out" | grep -q 'held its slot over 3s' || fail "missing solo hold message: $out"
 BUILD_QUEUE_STALL=0 BUILD_QUEUE_SOLO_MAX_HOLD=0 BUILD_QUEUE_MAX_HOLD=3 "$bq" --solo sleep 6 || fail "SOLO_MAX_HOLD=0 did not disable the cap"
+
+# Shared SwiftPM module cache (BUILD_QUEUE_SWIFT_CACHE) and worktree checkout seeding.
+# shellcheck disable=SC2016 # expanded by the fake swift
+printf '#!/bin/sh\necho "${SWIFTPM_MODULECACHE_OVERRIDE:-}"\n' >"$bin/swift"
+sc=$BUILD_QUEUE_STATE_DIR/swift-modcache
+[ "$(BUILD_QUEUE_SWIFT_CACHE=$sc "$bq" "$bin/swift" build)" = "$sc" ] || fail "BUILD_QUEUE_SWIFT_CACHE not exported"
+[ -d "$sc" ] || fail "BUILD_QUEUE_SWIFT_CACHE dir not created"
+[ "$(BUILD_QUEUE_SWIFT_CACHE=/nonexistent-mount-xyz/sc "$bq" "$bin/swift" build)" = "" ] || fail "unmounted swift cache parent was exported"
+if BUILD_QUEUE_SWIFT_CACHE=rel/sc "$bq" "$bin/swift" build >/dev/null 2>&1; then fail "relative BUILD_QUEUE_SWIFT_CACHE was accepted"; fi
+
+if [ "$(uname -s)" = Darwin ]; then
+    grepo=$BUILD_QUEUE_STATE_DIR/gitrepo
+    gwt=$BUILD_QUEUE_STATE_DIR/gitwt
+    mkdir -p "$grepo"
+    git -C "$grepo" init -q
+    git -C "$grepo" config user.email test@example.com
+    git -C "$grepo" config user.name Test
+    : >"$grepo/Package.swift"
+    git -C "$grepo" add Package.swift && git -C "$grepo" commit -q -m init
+    mkdir -p "$grepo/.build/checkouts/dep"
+    echo '{}' >"$grepo/.build/workspace-state.json"
+    echo ok >"$grepo/.build/checkouts/dep/file"
+    git -C "$grepo" worktree add -q -b wt "$gwt"
+    (cd "$gwt" && "$bq" "$bin/swift" build >/dev/null 2>&1)
+    [ -f "$gwt/.build/workspace-state.json" ] && [ -f "$gwt/.build/checkouts/dep/file" ] || fail "SwiftPM worktree checkouts were not seeded"
+fi
 
 echo "ok: build-queue"

@@ -31,7 +31,8 @@ In a long script or a chain (`a && b && c`), wrap only the heavy step inside it:
 ## Caps and caches
 
 - Parallelism caps and build-cache flags are added automatically only when `build-queue` wraps the tool directly, not inside `bash -c` or a script (only `CARGO_BUILD_JOBS` reaches those). A flag you pass yourself wins.
-- `BUILD_QUEUE_XCODE_CACHE` set to an absolute path outside DerivedData shares one Xcode cache across checkouts. Nothing prunes it, so delete it when it gets large.
+- `BUILD_QUEUE_XCODE_CACHE` set to an absolute path outside DerivedData shares one Xcode cache across checkouts. `BUILD_QUEUE_SWIFT_CACHE` shares one SwiftPM Clang/manifest module cache (`SWIFTPM_MODULECACHE_OVERRIDE`) across checkouts. Nothing prunes either folder, so delete them when they get large; both skip cleanly if their parent folder is unmounted.
+- On macOS APFS, running `swift build` or `swift test` in a linked git worktree with an empty `.build` automatically clones (`cp -cR`) `checkouts`, `repositories`, `artifacts`, and `workspace-state.json` from the primary worktree (`BUILD_QUEUE_SEED_SWIFT=0` to disable).
 - When a run takes over three times what the same command usually takes, it prints `build-queue: cold build (412s, usually 50s)`. That checkout built from scratch: point it at the main checkout's build output, or fix what invalidated the cache, before the next run. `--log` marks those runs in the `cold` column.
 - Read [internals](references/internals.md) when tuning slots, caps or caches, or when a job behaves unexpectedly.
 

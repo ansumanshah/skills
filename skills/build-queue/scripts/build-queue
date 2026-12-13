@@ -22,6 +22,10 @@
 # BUILD_QUEUE_SLOTS      jobs that may run at once (default 3; the third needs twice BUILD_QUEUE_MIN_FREE).
 # BUILD_QUEUE_XCODE_CACHE  folder for one Xcode compilation cache shared by every checkout (default: off,
 #                        Xcode keeps a cache per DerivedData folder)
+# BUILD_QUEUE_SWIFT_CACHE  folder for one SwiftPM Clang/manifest module cache shared across checkouts
+#                        (sets SWIFTPM_MODULECACHE_OVERRIDE when parent exists; default: off)
+# BUILD_QUEUE_SEED_SWIFT   set to 0 to disable APFS seeding of empty linked-worktree SwiftPM checkouts
+#                        from the primary git worktree (default: 1 on macOS APFS)
 # BUILD_QUEUE_JOBS       parallelism cap for slot jobs (default half the cores, min 1), added
 #                  to xcodebuild, gradlew, swift build/test and cargo unless set.
 # BUILD_QUEUE_MIN_FREE   free memory % needed to start beside a running job (default 20).
@@ -316,6 +320,29 @@ if [ "${1##*/}" = swift ]; then
         if [ -L "$pkg_key" ] && [ ! -d "$pkg_key" ]; then
             printf 'build-queue: broken build symlink %s -> %s (target directory missing)\n' "$pkg_key" "$(readlink "$pkg_key" 2>/dev/null || echo '?')" >&2
             exit 73
+        fi
+        # In a linked git worktree with an empty .build, APFS-clone resolved dependency checkouts from the primary worktree.
+        if [ "${BUILD_QUEUE_SEED_SWIFT:-1}" != 0 ] && [ -z "$s" ] && [ ! -f "$pkg_key/workspace-state.json" ]; then
+            wt_top=$(git -C "$p" rev-parse --show-toplevel 2>/dev/null || true)
+            wt_main=$(git -C "$p" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p' || true)
+            if [ -n "$wt_top" ] && [ -n "$wt_main" ] && [ "$wt_top" != "$wt_main" ]; then
+                wt_top=$(cd "$wt_top" 2>/dev/null && pwd -P) || wt_top=''
+                wt_main=$(cd "$wt_main" 2>/dev/null && pwd -P) || wt_main=''
+                if [ -n "$wt_top" ] && [ -n "$wt_main" ] && [ "$wt_top" != "$wt_main" ]; then
+                    rel=${p#"$wt_top"}
+                    src_build="$wt_main$rel/.build"
+                    if [ -f "$src_build/workspace-state.json" ] && [ -d "$src_build/checkouts" ] && free "$src_build/.lock"; then
+                        mkdir -p "$pkg_key"
+                        if cp -c "$src_build/workspace-state.json" "$pkg_key/.seed-test" 2>/dev/null; then
+                            rm -f "$pkg_key/.seed-test"
+                            for item in checkouts repositories artifacts workspace-state.json; do
+                                [ -e "$src_build/$item" ] && [ ! -e "$pkg_key/$item" ] && cp -cR "$src_build/$item" "$pkg_key/$item" 2>/dev/null || true
+                            done
+                            [ ! -f "$pkg_key/workspace-state.json" ] || echo 'build-queue: seeded SwiftPM checkouts from primary worktree' >&2
+                        fi
+                    fi
+                fi
+            fi
         fi ;;
     esac
 fi
@@ -373,7 +400,7 @@ xcodebuild)
             fi
         fi
     fi ;;
-gradlew | gradle)
+    gradlew | gradle)
     if ! has --build-cache "$@" && ! has --no-build-cache "$@"; then
         n=$# ins=0
         while [ "$n" -gt 0 ]; do
@@ -383,6 +410,16 @@ gradlew | gradle)
         done
         [ "$ins" -eq 1 ] || set -- "$@" --build-cache
     fi ;;
+swift)
+    case ${2:-} in
+    build | test)
+        if [ -n "${BUILD_QUEUE_SWIFT_CACHE:-}" ] && [ -z "${SWIFTPM_MODULECACHE_OVERRIDE:-}" ]; then
+            case $BUILD_QUEUE_SWIFT_CACHE in /*) ;; *) echo 'build-queue: BUILD_QUEUE_SWIFT_CACHE must be an absolute path' >&2; exit 64 ;; esac
+            if [ -d "$(dirname "$BUILD_QUEUE_SWIFT_CACHE")" ]; then
+                mkdir -p "$BUILD_QUEUE_SWIFT_CACHE" 2>/dev/null && SWIFTPM_MODULECACHE_OVERRIDE=$BUILD_QUEUE_SWIFT_CACHE && export SWIFTPM_MODULECACHE_OVERRIDE || true
+            fi
+        fi ;;
+    esac ;;
 esac
 
 # Slot jobs share the machine, so cap each tool's own parallelism unless the caller set it.
