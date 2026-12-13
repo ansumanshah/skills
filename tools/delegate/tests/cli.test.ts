@@ -1569,6 +1569,10 @@ describe("quick commands", () => {
     expect(argv).toContain("--mode");
     expect(argv[argv.indexOf("--mode") + 1]).toBe("auto");
     expect(argv).toContain("--sandbox");
+    const printArg = argv.find((a) => a.startsWith("--print="));
+    expect(printArg).toBeDefined();
+    expect(printArg).toContain("fix things");
+    expect(argv).not.toContain("-");
   });
 
   test("a plain shell has to name the backend, and nothing starts", () => {

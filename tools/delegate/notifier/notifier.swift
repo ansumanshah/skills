@@ -3,6 +3,7 @@
 //
 //   notifier TITLE SUBTITLE MESSAGE LANES ROOT NAME TARGET RUN_ID   post without asking for permission
 //   notifier --request                              ask for permission
+//   notifier --check                                exit 0 if authorized, 3 otherwise
 //   notifier                                        receive a notification click
 //
 // Exit codes: 0 ok, 2 bad usage, 3 not allowed, 4 timed out, 5 post failed.
@@ -67,6 +68,14 @@ if args.count == 1 {
 if args == [args[0], "--request"] {
     center.requestAuthorization(options: [.alert, .sound]) { granted, _ in exit(granted ? 0 : 3) }
     exitAfter(seconds: 600)
+    dispatchMain()
+}
+
+if args == [args[0], "--check"] {
+    center.getNotificationSettings { settings in
+        exit(settings.authorizationStatus == .authorized ? 0 : 3)
+    }
+    exitAfter(seconds: 4)
     dispatchMain()
 }
 

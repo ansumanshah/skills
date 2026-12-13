@@ -999,7 +999,7 @@ function geminiWriteReport(base: string, ctx: RunContext): void {
 
 // ---------------------------------------------------------------- agy backend
 
-function agyCmd(state: State, resume: boolean, sessionId: string): string[] {
+function agyCmd(state: State, resume: boolean, sessionId: string, promptText: string): string[] {
   const readOnly = state.sandbox === "read-only";
   const cmd = [
     resolveBin("agy"),
@@ -1023,7 +1023,7 @@ function agyCmd(state: State, resume: boolean, sessionId: string): string[] {
   if (resume) {
     cmd.push("--conversation", sessionId);
   }
-  cmd.push("--print", "-");
+  cmd.push(`--print=${promptText}`);
   return cmd;
 }
 
@@ -1216,8 +1216,9 @@ async function runOnce(
   } else if (backend === "agy") {
     if (!resume)
       state = saveState(root, name, { thread_id: crypto.randomUUID(), session_started: false });
-    cmd = agyCmd(state, resume, state.thread_id!);
-    stdinText = resume ? message || CONTINUE : initialPrompt() + (message ? `\n\n${message}` : "");
+    const promptText = resume ? message || CONTINUE : initialPrompt() + (message ? `\n\n${message}` : "");
+    cmd = agyCmd(state, resume, state.thread_id!, promptText);
+    stdinText = "";
     handler = handleAgyLine;
   } else {
     cmd = codexCmd(state, resume);
@@ -2954,10 +2955,19 @@ function cmdDoctor(): void {
   console.log(`state: ${CACHE}`);
   if (process.platform === "darwin") {
     for (const backend of ["codex", "claude", "gemini", "agy"] as const) {
-      const app = fs.existsSync(notifierBin(backend));
-      console.log(
-        `${backend} alerts: ${app ? notifierBin(backend) : "osascript (bun run notifiers adds the icon)"}`,
-      );
+      const bin = notifierBin(backend);
+      if (!fs.existsSync(bin)) {
+        console.log(`${backend} alerts: osascript (bun run notifiers adds the icon)`);
+        continue;
+      }
+      const check = spawnSync(bin, ["--check"], { stdio: "ignore", timeout: 3000, killSignal: "SIGKILL" });
+      if (check.status === 3) {
+        console.log(
+          `${backend} alerts: ${bin} (not allowed in macOS Notifications; falls back to Script Editor until enabled in System Settings > Notifications)`,
+        );
+      } else {
+        console.log(`${backend} alerts: ${bin}`);
+      }
     }
   }
   if (!found) die("install codex, claude, gemini or agy to run lanes");
