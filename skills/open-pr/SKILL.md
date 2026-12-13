@@ -5,7 +5,7 @@ description: Create a pull request for the current branch, or edit an existing P
 
 # open-pr
 
-Open or update a PR for the current branch. Post any comment through [reply-pr](../reply-pr).
+Open or update a PR for the current branch. Post any comment through [reply-pr](../reply-pr/SKILL.md).
 
 ## Steps
 
@@ -69,5 +69,5 @@ To edit an existing PR use `gh pr edit` or `gh api -X PATCH repos/{owner}/{repo}
 
 ## Hand off
 
-- If the user asked you to watch the PR, hand off to [watch-pr](../watch-pr).
-- If you are inside [ship-pr](../ship-pr) or [ready-pr](../ready-pr), return to that skill.
+- If the user asked you to watch the PR, hand off to [watch-pr](../watch-pr/SKILL.md).
+- If you are inside [ship-pr](../ship-pr/SKILL.md) or [ready-pr](../ready-pr/SKILL.md), return to that skill.

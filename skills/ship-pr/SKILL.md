@@ -5,7 +5,7 @@ description: Take a change from working tree to a merged PR with no supervision.
 
 # ship-pr
 
-Run end to end and finish with a merged PR. If the user wants everything except the merge, use [ready-pr](../ready-pr), which reuses these steps.
+Run end to end and finish with a merged PR. If the user wants everything except the merge, use [ready-pr](../ready-pr/SKILL.md), which reuses these steps.
 
 ## Grants
 
@@ -24,9 +24,9 @@ You may not:
 
 1. Finish the change with the smallest diff. Start on a branch, or in a worktree inside the repo.
 2. Prove it (see Proof).
-3. Review with [second-opinion](../second-opinion). Use it in panel mode for security, auth, payments, or data loss.
-4. Rebase on the base branch. Open the PR with [open-pr](../open-pr).
-5. Watch with [watch-pr](../watch-pr) using `--until ready`. Prove each fix you push.
+3. Review with [second-opinion](../second-opinion/SKILL.md). Use it in panel mode for security, auth, payments, or data loss.
+4. Rebase on the base branch. Open the PR with [open-pr](../open-pr/SKILL.md).
+5. Watch with [watch-pr](../watch-pr/SKILL.md) using `--until ready`. Prove each fix you push.
 6. Merge when the gate passes.
 7. Report: PR link, merge commit, proof, and every decision you made.
 
@@ -71,4 +71,4 @@ If there is no question tool, leave the PR open and lead the final message with 
 
 ## Comments
 
-Post every comment through [reply-pr](../reply-pr).
+Post every comment through [reply-pr](../reply-pr/SKILL.md).

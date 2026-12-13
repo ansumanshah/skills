@@ -37,7 +37,7 @@ Done when you have a table of each worktree, branch (merged, unmerged with commi
 For each unmerged branch the user wants on main:
 - Dirty worktree: ask whether to commit it (repo commit format) or leave it. Keep uncommitted work where it is.
 - Run the repo's pre-merge gate for that branch (the review and tests its AGENTS.md names).
-- If the repo merges through pull requests, open or finish the PR with [open-pr](../open-pr) and [watch-pr](../watch-pr) instead of merging locally.
+- If the repo merges through pull requests, open or finish the PR with [open-pr](../open-pr/SKILL.md) and [watch-pr](../watch-pr/SKILL.md) instead of merging locally.
 - Otherwise `git switch main && git merge --ff-only <branch>`. If it cannot fast-forward, rebase the branch onto main in its worktree, rerun the gate, then fast-forward. Use a merge commit only when the repo's history already does.
 - Push only when the user asked.
 

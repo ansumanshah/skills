@@ -5,7 +5,7 @@ description: Finish someone else's unfinished PR, branch, or agent session towar
 
 # take-over
 
-Finish work that another person or agent started. Post comments through [reply-pr](../reply-pr).
+Finish work that another person or agent started. Post comments through [reply-pr](../reply-pr/SKILL.md).
 
 ## Treat the handoff as a lead
 
@@ -30,13 +30,13 @@ A handoff note is a claim, not proof. Check it.
 
 ## Steps
 
-1. Judge and rebase with [stale-pr](../stale-pr) on your new branch, and skip its push step: push to the original PR branch only when the user asked for in-place work. If the verdict is REWORK or CLOSE, stop and report.
+1. Judge and rebase with [stale-pr](../stale-pr/SKILL.md) on your new branch, and skip its push step: push to the original PR branch only when the user asked for in-place work. If the verdict is REWORK or CLOSE, stop and report.
 2. Change only what the goal needs.
 3. Recheck the source for movement before you push. The original may have gained commits.
 4. Verify the original failure yourself. Reproduce it, then show the fix.
 5. Verify real usage of the feature, beyond the test suite. Use `ui-qa` for UI.
 6. Say what you could not verify.
-7. Open the PR with [open-pr](../open-pr). Watch it with [watch-pr](../watch-pr).
+7. Open the PR with [open-pr](../open-pr/SKILL.md). Watch it with [watch-pr](../watch-pr/SKILL.md).
 8. Merge or close the original PR only with the user's permission.
 
 ## Report

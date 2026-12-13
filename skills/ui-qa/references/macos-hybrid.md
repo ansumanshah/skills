@@ -54,4 +54,4 @@ Read the returned `ok`, `value`, and call log. Keep shell and filesystem work in
 
 A failed check stops the batch. Inspect the failed phase and current state before choosing another action. Resolve stale handles afresh and read back an uncertain effect before retrying a mutation. End this run's named session and release resources it owns when finished.
 
-For comparisons, use the same fixtures and reset state between runs. Record verified completion, total elapsed time, driver calls, retries, image count, and focus changes. Use actual model token usage when available and label response-size proxies. The local fixture check in [evidence](macos-evidence.md#hybrid-fixture-check) covers both success and a blocked readiness condition.
+For comparisons, use the same fixtures and reset state between runs. Record verified completion, total elapsed time, driver calls, retries, image count, and focus changes. Use actual model token usage when available and label response-size proxies. See [evidence](macos-evidence.md) for desktop capture and tool routing notes.

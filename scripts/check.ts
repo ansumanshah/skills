@@ -37,10 +37,23 @@ function walk(dir: string, rel = ""): void {
     const text = readFileSync(path, "utf8");
     if (relPath.endsWith(".md") && text.includes("\u2014")) errors.push(`${relPath}: em-dash`);
     if (relPath.startsWith("skills/") && relPath.endsWith(".md")) {
-      for (const m of text.matchAll(/\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)/g)) {
+      for (const m of text.matchAll(/\[[^\]]+\]\(([^)#]+)(#[^)]+)?\)/g)) {
         const target = m[1].trim();
+        const frag = m[2]?.slice(1).toLowerCase();
         if (!target || /^(?:https?:|mailto:)/.test(target)) continue;
-        if (!existsSync(resolve(dirname(path), target))) errors.push(`${relPath}: broken link "${target}"`);
+        const resolved = resolve(dirname(path), target);
+        if (!existsSync(resolved)) {
+          errors.push(`${relPath}: broken link "${target}"`);
+        } else if (statSync(resolved).isDirectory()) {
+          errors.push(`${relPath}: directory link "${target}" (link to the file, e.g. ${target}/SKILL.md)`);
+        } else if (frag) {
+          const headings = new Set(
+            [...readFileSync(resolved, "utf8").matchAll(/^#+\s+(.+)$/gm)].map((h) =>
+              h[1].toLowerCase().replace(/[^a-z0-9 -]/g, "").trim().replace(/\s+/g, "-"),
+            ),
+          );
+          if (!headings.has(frag)) errors.push(`${relPath}: broken anchor "#${frag}" in "${target}"`);
+        }
       }
     }
     for (const [re, label] of BANNED) if (re.test(text)) errors.push(`${relPath}: ${label}`);

@@ -5,7 +5,7 @@ description: Do everything to get a PR ready to merge, then stop without merging
 
 # ready-pr
 
-Run [ship-pr](../ship-pr) steps 1 to 5 and use its merge gate as the readiness test. Stop before merge. Never merge.
+Run [ship-pr](../ship-pr/SKILL.md) steps 1 to 5 and use its merge gate as the readiness test. Stop before merge. Never merge.
 
 ## Allowed
 
@@ -34,7 +34,7 @@ Run [ship-pr](../ship-pr) steps 1 to 5 and use its merge gate as the readiness t
 
 ## Readiness
 
-Recheck the live PR at the end. It must be open, not draft, and not auto-merging. Post comments through [reply-pr](../reply-pr).
+Recheck the live PR at the end. It must be open, not draft, and not auto-merging. Post comments through [reply-pr](../reply-pr/SKILL.md).
 
 ## End in one state
 

@@ -5,13 +5,13 @@ description: Judge whether an old pull request that fell behind its base should 
 
 # stale-pr
 
-Update an old PR, and decide if it should live. Post comments only when asked, through [reply-pr](../reply-pr).
+Update an old PR, and decide if it should live. Post comments only when asked, through [reply-pr](../reply-pr/SKILL.md).
 
 ## Rules
 
 - Fetch the base (`git fetch origin <base>`) and the PR head (`git fetch origin pull/<n>/head`, which also covers fork PRs).
 - Treat existing worktree changes as the user's. When you need a checkout, use a disposable worktree inside the repo.
-- Refreshing permits rebase and push of the PR's own branch only, unless a caller such as [take-over](../take-over) says otherwise. It does not permit merge, close, base change, or scope growth.
+- Refreshing permits rebase and push of the PR's own branch only, unless a caller such as [take-over](../take-over/SKILL.md) says otherwise. It does not permit merge, close, base change, or scope growth.
 - Push with `--force-with-lease` set to the head SHA you recorded before the rebase.
 
 ## Steps

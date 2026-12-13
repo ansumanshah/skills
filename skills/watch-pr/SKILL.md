@@ -5,7 +5,7 @@ description: Watch CI and review bots on an existing pull request and handle eac
 
 # watch-pr
 
-Watch one PR until it is ready. Post comments through [reply-pr](../reply-pr).
+Watch one PR until it is ready. Post comments through [reply-pr](../reply-pr/SKILL.md).
 
 ## Start one watcher
 
@@ -40,8 +40,8 @@ Reassess every unresolved thread and every failing check against the current hea
 - Real failure versus infra flake: rerun a suspected flake once. If it fails again, treat it as real.
 - Bot finding that is wrong: reply with a written reason through reply-pr, then resolve the thread as reply-pr describes.
 - CodeRabbit is advisory. Fix what is correct and in scope. Answer the rest.
-- Human change request: fix it or answer it, then resolve the thread only as [reply-pr](../reply-pr) allows. A thread you leave open for its author goes to the user as a blocker, so `--until ready` does not loop on it.
-- Keep the PR to its goal: decline out-of-scope asks with a reason and list them as follow-ups, per the size rule in [open-pr](../open-pr).
+- Human change request: fix it or answer it, then resolve the thread only as [reply-pr](../reply-pr/SKILL.md) allows. A thread you leave open for its author goes to the user as a blocker, so `--until ready` does not loop on it.
+- Keep the PR to its goal: decline out-of-scope asks with a reason and list them as follow-ups, per the size rule in [open-pr](../open-pr/SKILL.md).
 
 ## Keep it current
 
@@ -50,7 +50,7 @@ Reassess every unresolved thread and every failing check against the current hea
 
 ## Merging
 
-Merge only if the user asked, under the merge gate in [ship-pr](../ship-pr).
+Merge only if the user asked, under the merge gate in [ship-pr](../ship-pr/SKILL.md).
 
 ## Stop
 

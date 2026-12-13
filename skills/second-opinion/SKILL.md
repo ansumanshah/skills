@@ -5,7 +5,7 @@ description: Have a different model provider review a diff, in rounds, answering
 
 # second-opinion
 
-One reviewer from a different provider by default; panel mode runs three. Post PR comments through [reply-pr](../reply-pr).
+One reviewer from a different provider by default; panel mode runs three. Post PR comments through [reply-pr](../reply-pr/SKILL.md).
 
 ## Policy
 
