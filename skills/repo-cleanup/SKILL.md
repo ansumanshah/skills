@@ -30,7 +30,7 @@ Always include the size table from [size survey](references/size-survey.md), inc
 
 A branch counts as merged when `git branch --merged main` lists it, or when its PR merged and `git diff main...<branch>` is empty or already on main. For every unmerged branch and every stash, inspect its commits or diff and recommend keep or drop with a one-line reason so the user only has to approve, never guess.
 
-Done when you have a table of each worktree, branch (merged, unmerged with commit count, or dirty), stash (with keep/drop verdict and reason), and folder sizes (repo plus symlinked caches). Show it to the user before changing anything. When the user only asked what takes space, stop here.
+Done when you have a table of each worktree, branch (merged, unmerged with commit count, or dirty), stash (with keep/drop verdict and reason), and folder sizes (repo plus symlinked caches). Make the list complete the first time, and end the report with "Nothing else to clean" or each item left and what it waits for. Show it to the user before changing anything. When the user only asked what takes space, stop here.
 
 ## 2. Merge finished work to main
 
