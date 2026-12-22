@@ -45,7 +45,8 @@ Reassess every unresolved thread and every failing check against the current hea
 
 ## Keep it current
 
-- When the PR falls behind or conflicts, run `git fetch origin <base> && git merge origin/<base>`, re-run the covering checks, then push normally. Never force-push: a rejected push means the branch gained commits, so fetch and merge those first.
+- When the PR falls behind or conflicts, note the PR's current head SHA, then run `git fetch <base-remote> <base> && git merge <base-remote>/<base>`, where `<base-remote>` points at the repository the PR targets (often `upstream` in a fork clone, otherwise `origin`). Re-run the covering checks.
+- Before each push, fetch the PR branch. If its head moved and the noted SHA is an ancestor of the new head, merge the new commits first. If it is not an ancestor, someone rewrote the branch: do not push or merge your old history, redo your work on the new head. Then push normally. Never force-push.
 - Ask before you close a PR that another PR made obsolete.
 
 ## Merging
