@@ -60,7 +60,7 @@ Pick one:
    - Same SHA: `git push <head-remote> HEAD:<headRefName>`.
    - Different SHA, ancestor check passes: the PR gained commits. Read them, run `git merge FETCH_HEAD`, record the new head, and redo from step 3.
    - Ancestor check fails: someone rewrote the branch. Do not push or merge the old history, because that restores commits they removed. Record the new head and redo from step 1 on it.
-6. If the push is rejected as non-fast-forward, repeat step 5. If it is refused for any other reason (permission, branch rule, hook), stop and report.
+6. If the push is rejected as non-fast-forward or `fetch first`, repeat step 5. If it is refused for any other reason (permission, branch rule, hook), stop and report.
 
 ## Report
 
