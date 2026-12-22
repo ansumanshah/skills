@@ -26,7 +26,7 @@ You may not:
 1. Finish the change with the smallest diff. Start on a branch, or in a worktree inside the repo.
 2. Prove it (see Proof).
 3. Review with [second-opinion](../second-opinion/SKILL.md). Use it in panel mode for security, auth, payments, or data loss.
-4. Merge the base branch in (`git fetch origin <base> && git merge origin/<base>`). Open the PR with [open-pr](../open-pr/SKILL.md).
+4. Commit your change, then merge the base branch in: `git fetch <base-remote> <base> && git merge <base-remote>/<base>`. `<base-remote>` is the remote for the repository the PR targets: often `upstream` in a fork clone, otherwise `origin`. Open the PR with [open-pr](../open-pr/SKILL.md).
 5. Watch with [watch-pr](../watch-pr/SKILL.md) using `--until ready`. Prove each fix you push.
 6. Merge when the gate passes.
 7. Report: PR link, merge commit, proof, and every decision you made.
@@ -55,7 +55,7 @@ All of these must hold:
 - The PR is up to date with its base and mergeable. Refuse to merge when its state is BEHIND or DIRTY.
 - The base gained no commits touching the same files since the last green run. If it did, merge the base in, push, and wait for green again.
 
-Merge the way the repo does: check the allowed merge methods and recent merged PRs. Never use admin bypass. Fetch the base and PR head again and recheck status, mergeability, and reviews on the live PR right before you merge.
+Merge the way the repo does: check the allowed merge methods and recent merged PRs. If the repo requires linear history, use squash. If it allows only rebase merges and GitHub refuses the PR because of its merge commits, stop and ask: do not rewrite the branch. Never use admin bypass. Fetch the base and PR head again and recheck status, mergeability, and reviews on the live PR right before you merge.
 
 ## When to ask
 

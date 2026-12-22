@@ -9,7 +9,7 @@ Update an old PR, and decide if it should live. Post comments only when asked, t
 
 ## Rules
 
-- Fetch the base (`git fetch origin <base>`) and the PR head (`git fetch origin pull/<n>/head`, which also covers fork PRs).
+- `<base-remote>` is the remote for the repository the PR targets: often `upstream` in a fork clone, otherwise `origin`. Fetch the base (`git fetch <base-remote> <base>`) and the PR head (`git fetch <base-remote> pull/<n>/head`, which also covers fork PRs).
 - Treat existing worktree changes as the user's. When you need a checkout, use a disposable worktree inside the repo.
 - Refreshing permits merging the base into, and pushing, the PR's own branch only, unless a caller such as [take-over](../take-over/SKILL.md) says otherwise. It does not permit merging the PR, close, base change, or scope growth.
 - Merge the base in instead of rebasing, and push normally. Never force-push: other people's commits and review comments stay attached to the existing history.
@@ -24,7 +24,7 @@ Update an old PR, and decide if it should live. Post comments only when asked, t
 3. State its smallest goal in one or two sentences.
 4. See what landed on the base since the branch diverged. Use the recorded `headRefOid` as `<head>`; a fork PR's branch is not local.
    ```
-   git log --oneline $(git merge-base origin/<base> <headRefOid>)..origin/<base> -- <touched paths>
+   git log --oneline $(git merge-base <base-remote>/<base> <headRefOid>)..<base-remote>/<base> -- <touched paths>
    ```
 5. Search for PRs that replaced or compete with it.
 6. Answer each, with evidence, before the verdict:
@@ -47,15 +47,20 @@ Pick one:
 
 ## For REFRESH
 
-1. In the disposable worktree, check out the recorded head and run `git merge origin/<base>`.
+1. In the disposable worktree, check out the recorded head and run `git merge <base-remote>/<base>`.
 2. Resolve conflicts by current intent and the base's newer rules. On a real design conflict, stop and reconsider the verdict.
-3. Check what the update did: `git show --remerge-diff HEAD` shows how conflicts were resolved, and `git diff origin/<base>...HEAD` should still hold only the PR's own change.
+3. Check what the update did: `git show --remerge-diff <merge-commit>` (Git 2.35+) shows how conflicts were resolved, and `git diff <base-remote>/<base>...HEAD` should still hold only the PR's own change.
 4. Run focused checks. Use `build-queue <command>` when installed.
-5. Push to the PR's head repository, not always `origin`. For a fork PR (`isCrossRepository`), push to a remote for `<headRepositoryOwner>/<headRepository>`. That works when you can write to the fork or the author allowed edits from maintainers; if the push is refused, stop and report.
+5. Push to the PR's head repository, not always `origin`. For a fork PR (`isCrossRepository`), use a remote for `<headRepositoryOwner>/<headRepository>`. That works when you can write to the fork or the author allowed edits from maintainers. Right before the push, fetch the head again and compare it with the recorded head:
    ```
-   git push <head-remote> HEAD:<headRefName>
+   git fetch <head-remote> <headRefName>
+   git rev-parse FETCH_HEAD
+   git merge-base --is-ancestor <recorded-head> FETCH_HEAD
    ```
-6. If the push is rejected as non-fast-forward, the PR gained commits: fetch the head, read what changed, merge it in, and redo from step 3.
+   - Same SHA: `git push <head-remote> HEAD:<headRefName>`.
+   - Different SHA, ancestor check passes: the PR gained commits. Read them, run `git merge FETCH_HEAD`, record the new head, and redo from step 3.
+   - Ancestor check fails: someone rewrote the branch. Do not push or merge the old history, because that restores commits they removed. Record the new head and redo from step 1 on it.
+6. If the push is rejected as non-fast-forward, repeat step 5. If it is refused for any other reason (permission, branch rule, hook), stop and report.
 
 ## Report
 
