@@ -45,7 +45,7 @@ Reassess every unresolved thread and every failing check against the current hea
 
 ## Keep it current
 
-- When the base moves, rebase and push with `--force-with-lease`. Re-run the covering checks after.
+- When the PR falls behind or conflicts, run `git fetch origin <base> && git merge origin/<base>`, re-run the covering checks, then push normally. Never force-push: a rejected push means the branch gained commits, so fetch and merge those first.
 - Ask before you close a PR that another PR made obsolete.
 
 ## Merging

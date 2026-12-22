@@ -10,12 +10,12 @@ Run [ship-pr](../ship-pr/SKILL.md) steps 1 to 5 and use its merge gate as the re
 ## Allowed
 
 - commit and push
-- rebase and resolve conflicts
-- `--force-with-lease` on this branch
+- merge the base branch in and resolve conflicts
 
 ## Forbidden
 
 - merging the PR, by any method
+- rewriting pushed history: no rebase of pushed commits, no force-push
 - enabling auto-merge
 - joining a merge queue
 - pushing the default branch

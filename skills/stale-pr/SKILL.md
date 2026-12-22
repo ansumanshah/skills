@@ -11,8 +11,8 @@ Update an old PR, and decide if it should live. Post comments only when asked, t
 
 - Fetch the base (`git fetch origin <base>`) and the PR head (`git fetch origin pull/<n>/head`, which also covers fork PRs).
 - Treat existing worktree changes as the user's. When you need a checkout, use a disposable worktree inside the repo.
-- Refreshing permits rebase and push of the PR's own branch only, unless a caller such as [take-over](../take-over/SKILL.md) says otherwise. It does not permit merge, close, base change, or scope growth.
-- Push with `--force-with-lease` set to the head SHA you recorded before the rebase.
+- Refreshing permits merging the base into, and pushing, the PR's own branch only, unless a caller such as [take-over](../take-over/SKILL.md) says otherwise. It does not permit merging the PR, close, base change, or scope growth.
+- Merge the base in instead of rebasing, and push normally. Never force-push: other people's commits and review comments stay attached to the existing history.
 
 ## Steps
 
@@ -35,27 +35,27 @@ Update an old PR, and decide if it should live. Post comments only when asked, t
    - Would it bring back old behavior?
    - Does the benefit still pay for upkeep?
 
-A clean rebase is not evidence the PR is still right. Judge by intent.
+A clean merge is not evidence the PR is still right. Judge by intent.
 
 ## Verdict
 
 Pick one:
 
-- REFRESH: rebase, resolve, test, push. If the user only asked whether the PR still belongs, report the verdict and stop before rebasing.
+- REFRESH: merge the base in, resolve, test, push. If the user only asked whether the PR still belongs, report the verdict and stop before merging the base in.
 - REWORK: explain the smallest credible rewrite. Stop unless asked to do it.
 - CLOSE: cite the evidence. Stop. Never close without permission.
 
 ## For REFRESH
 
-1. Rebase in the disposable worktree.
+1. In the disposable worktree, check out the recorded head and run `git merge origin/<base>`.
 2. Resolve conflicts by current intent and the base's newer rules. On a real design conflict, stop and reconsider the verdict.
-3. Compare old and new with `git range-diff <old-base>..<old-head> <new-base>..<new-head>`.
+3. Check what the update did: `git show --remerge-diff HEAD` shows how conflicts were resolved, and `git diff origin/<base>...HEAD` should still hold only the PR's own change.
 4. Run focused checks. Use `build-queue <command>` when installed.
-5. Push with lease to the PR's head repository, not always `origin`. For a fork PR (`isCrossRepository`), push to a remote for `<headRepositoryOwner>/<headRepository>`. That works when you can write to the fork or the author allowed edits from maintainers; if the push is refused, stop and report.
+5. Push to the PR's head repository, not always `origin`. For a fork PR (`isCrossRepository`), push to a remote for `<headRepositoryOwner>/<headRepository>`. That works when you can write to the fork or the author allowed edits from maintainers; if the push is refused, stop and report.
    ```
-   git push --force-with-lease=<headRefName>:<recorded-head> <head-remote> HEAD:<headRefName>
+   git push <head-remote> HEAD:<headRefName>
    ```
-6. If the lease fails, refetch, read what changed, and redo from the rebase.
+6. If the push is rejected as non-fast-forward, the PR gained commits: fetch the head, read what changed, merge it in, and redo from step 3.
 
 ## Report
 
