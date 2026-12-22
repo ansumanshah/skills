@@ -11,13 +11,14 @@ Run end to end and finish with a merged PR. If the user wants everything except 
 
 You may, without asking:
 - merge after the gate passes
-- push with `--force-with-lease` on this branch
+- merge the base branch into this branch and push it
 - run the app, simulators, browser and desktop automation, and take screenshots, as far as proof needs
 
 You may not:
 - touch production
 - delete data
 - push or change other branches
+- rewrite pushed history: no rebase of pushed commits, no force-push
 - bypass harness permission prompts
 
 ## Steps
@@ -25,7 +26,7 @@ You may not:
 1. Finish the change with the smallest diff. Start on a branch, or in a worktree inside the repo.
 2. Prove it (see Proof).
 3. Review with [second-opinion](../second-opinion/SKILL.md). Use it in panel mode for security, auth, payments, or data loss.
-4. Rebase on the base branch. Open the PR with [open-pr](../open-pr/SKILL.md).
+4. Commit your change, then merge the base branch in: `git fetch <base-remote> <base> && git merge <base-remote>/<base>`. `<base-remote>` is the remote for the repository the PR targets: often `upstream` in a fork clone, otherwise `origin`. Open the PR with [open-pr](../open-pr/SKILL.md).
 5. Watch with [watch-pr](../watch-pr/SKILL.md) using `--until ready`. Prove each fix you push.
 6. Merge when the gate passes.
 7. Report: PR link, merge commit, proof, and every decision you made.
@@ -52,9 +53,9 @@ All of these must hold:
 - The independent review approved, or every blocker and should finding it raised is fixed or disproved with evidence. A review that ran out of rounds with open findings stops the merge.
 - No human has requested changes.
 - The PR is up to date with its base and mergeable. Refuse to merge when its state is BEHIND or DIRTY.
-- The base gained no commits touching the same files since the last green run. If it did, rebase and wait for green again.
+- The base gained no commits touching the same files since the last green run. If it did, merge the base in, push, and wait for green again.
 
-Merge the way the repo does: check the allowed merge methods and recent merged PRs. Never use admin bypass. Fetch the base and PR head again and recheck status, mergeability, and reviews on the live PR right before you merge.
+Merge the way the repo does: check the allowed merge methods and recent merged PRs. If the repo requires linear history, use squash. If it allows only rebase merges and GitHub refuses the PR because of its merge commits, stop and ask: do not rewrite the branch. Never use admin bypass. Fetch the base and PR head again and recheck status, mergeability, and reviews on the live PR right before you merge.
 
 ## When to ask
 

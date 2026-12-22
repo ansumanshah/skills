@@ -45,7 +45,9 @@ Reassess every unresolved thread and every failing check against the current hea
 
 ## Keep it current
 
-- When the base moves, rebase and push with `--force-with-lease`. Re-run the covering checks after.
+- Keep a `<known-head>`: the PR head SHA your checkout was made from. Update it only after you push (to the SHA you pushed) or merge in new PR commits (to the head you merged). Never set it from the live PR page: that hides a rewrite.
+- When the PR falls behind or conflicts, run `git fetch <base-remote> <base> && git merge <base-remote>/<base>`, where `<base-remote>` points at the repository the PR targets (often `upstream` in a fork clone, otherwise `origin`). Re-run the covering checks.
+- Before each push, fetch the PR branch and compare its head with `<known-head>`. Same: push normally. Moved, and `<known-head>` is an ancestor of the new head: merge the new commits, re-run the checks, and compare again. Not an ancestor: someone rewrote the branch, so do not push or merge your old history; redo your work on the new head. Never force-push.
 - Ask before you close a PR that another PR made obsolete.
 
 ## Merging

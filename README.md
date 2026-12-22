@@ -80,7 +80,7 @@ Skills run with your agent's permissions. Read one before you install it.
 | [open-pr](skills/open-pr) | A short PR that starts with the problem and ends with a test plan. |
 | [watch-pr](skills/watch-pr) | Watches CI and review bots, fixes what is real and answers what is not. Ships `pr-watch`. |
 | [take-over](skills/take-over) | Finishes someone else's PR, branch or agent session and keeps their credit. |
-| [stale-pr](skills/stale-pr) | Rebases an old PR and decides whether it should still exist. |
+| [stale-pr](skills/stale-pr) | Updates an old PR with its base and decides whether it should still exist. |
 | [reply-pr](skills/reply-pr) | Formats every comment an agent posts for you, so readers know a model wrote it. |
 | [repo-cleanup](skills/repo-cleanup) | Shows what takes space and what can go, merges finished branches to main, removes merged worktrees and branches, and clears build output, logs and caches. Keeps anything unmerged. |
 
