@@ -3,7 +3,7 @@
 # when memory is free, and whole-machine jobs alone (builds, test suites, VM, simulator and device runs).
 #
 #   build-queue [options] <command> [args...]   run it in a free slot
-#   build-queue --solo <command> [args...]      run it alone (Xcode, Gradle, VM, E2E)
+#   build-queue --solo <command> [args...]      run it alone (simulator or device runs, Gradle, VM, archives, clean builds)
 #   build-queue --status | status               free (exit 0) or who holds what (exit 1)
 #   build-queue --log [n] | log [n]             last n runs and skips, with peak memory (default 20)
 #
@@ -390,7 +390,9 @@ xcodebuild)
         test) xcode_build_action=1; xcode_test_action=1 ;;
         test-without-building) xcode_test_action=1 ;;
         esac
-    done ;;
+    done
+    # Two Xcode builds can fill a 16 GB machine, and XCBBuildService is not in peak_mb: slot jobs run them one at a time.
+    [ "$solo" -eq 1 ] || [ $((xcode_build_action + xcode_test_action)) -eq 0 ] || pkg_key=xcodebuild ;;
 esac
 
 # Content-addressed build caches are safe to share between worktrees, so turn them on for every job.
@@ -635,6 +637,11 @@ else
     # Register as waiting, so a solo job that queues later lets this one go first.
     printf '%s\n' "$queued" >"$dir/wait.$$"
     told=0 told_pkg=0
+    # same_pkg reads holder files, so two waiters can pass it in the same second: a kernel lock settles that.
+    one=''
+    if [ "$pkg_key" = xcodebuild ]; then
+        [ "$BUILD_QUEUE_LOCKER" = lockf ] && one='/usr/bin/lockf -s -t 0 -k' || one='flock -n -E 75'
+    fi
     while :; do
         # Re-register each pass: a pruner that wrongly took this file for stale must not drop this job's turn.
         [ -f "$dir/wait.$$" ] || printf '%s\n' "$queued" >"$dir/wait.$$"
@@ -652,7 +659,8 @@ else
             BUILD_QUEUE_FREE_AT_START=$pct; export BUILD_QUEUE_FREE_AT_START
             i=0
             while [ "$i" -lt "$slots" ]; do
-                lock_exec 0 "$dir/slot.$i" /bin/sh -c "$run" build-queue "$queued" "$dir" "$log" "$marker" "$i" "$@"
+                # shellcheck disable=SC2086 # one is a word list, or empty
+                lock_exec 0 "$dir/slot.$i" $one ${one:+"$dir/xcodebuild"} /bin/sh -c "$run" build-queue "$queued" "$dir" "$log" "$marker" "$i" "$@"
                 status=$?
                 [ ! -f "$marker" ] || break 2
                 # Re-check memory before advancing: another waiter may have just filled a slot.

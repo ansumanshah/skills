@@ -67,7 +67,7 @@ Skills run with your agent's permissions. Read one before you install it.
 | Skill | What it does |
 |---|---|
 | [delegate](skills/delegate) | Hand a task or a review to another model (Claude Code, Codex, Gemini CLI, Antigravity) and keep working while it runs. Needs the [delegate CLI](tools/delegate). |
-| [build-queue](skills/build-queue) | Two heavy jobs at a time, a third when memory is free, Xcode and Gradle alone, with shared build caches turned on, so parallel agents stop fighting over one machine. Ships the `build-queue` script. |
+| [build-queue](skills/build-queue) | Two heavy jobs at a time, a third when memory is free, simulator runs, Gradle and clean builds alone, with shared build caches turned on, so parallel agents stop fighting over one machine. Ships the `build-queue` script. |
 | [ui-qa](skills/ui-qa) | Run the app and check it the way a user would, on macOS, iOS, Android and the web. |
 
 ### Ship pull requests

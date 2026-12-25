@@ -287,4 +287,21 @@ if [ "$(uname -s)" = Darwin ]; then
     [ -f "$gwt/.build/workspace-state.json" ] && [ -f "$gwt/.build/checkouts/dep/file" ] || fail "SwiftPM worktree checkouts were not seeded"
 fi
 
+# Xcode: slot builds started together run one at a time, and another tool runs beside them.
+spans=$BUILD_QUEUE_STATE_DIR/xcode-spans
+# shellcheck disable=SC2016 # expanded by the fake xcodebuild
+printf '#!/bin/sh\necho start >>"$SPANS"; sleep 2; echo end >>"$SPANS"\n' >"$bin/xcodebuild"
+SPANS=$spans; export SPANS
+BUILD_QUEUE_FAKE_FREE=100 BUILD_QUEUE_TIMEOUT=40 "$bq" "$bin/xcodebuild" -scheme A build 2>/dev/null & a=$!
+BUILD_QUEUE_FAKE_FREE=100 BUILD_QUEUE_TIMEOUT=40 "$bq" "$bin/xcodebuild" -scheme B build-for-testing 2>/dev/null & b=$!
+BUILD_QUEUE_FAKE_FREE=100 BUILD_QUEUE_TIMEOUT=40 "$bq" "$bin/xcodebuild" -scheme C test 2>/dev/null & c=$!
+n=0; until "$bq" --status | grep -q 'xcodebuild'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 50 ] || fail "xcodebuild slot job never started"; done
+BUILD_QUEUE_FAKE_FREE=100 try true; [ "$code" -eq 0 ] || fail "another tool was held back by an xcodebuild"
+set +e; out=$(BUILD_QUEUE_FAKE_FREE=100 BUILD_QUEUE_TIMEOUT=0 "$bq" "$bin/xcodebuild" build 2>&1); code=$?; set -e
+[ "$code" -eq 75 ] || fail "a second slot xcodebuild started beside a running one"
+echo "$out" | grep -q 'without a slot' || fail "no wait message for the running xcodebuild"
+for j in "$a" "$b" "$c"; do wait "$j" || fail "a queued xcodebuild never ran"; done
+[ "$(tr '\n' ' ' <"$spans")" = "start end start end start end " ] || fail "slot xcodebuilds overlapped: $(tr '\n' ' ' <"$spans")"
+[ "$("$bq" --status)" = free ] || fail "xcodebuild jobs left a slot held"
+
 echo "ok: build-queue"
