@@ -69,6 +69,7 @@ Skills run with your agent's permissions. Read one before you install it.
 | [delegate](skills/delegate) | Hand a task or a review to another model (Claude Code, Codex, Gemini CLI, Antigravity) and keep working while it runs. Needs the [delegate CLI](tools/delegate). |
 | [build-queue](skills/build-queue) | Two heavy jobs at a time, a third when memory is free, simulator runs, Gradle and clean builds alone, with shared build caches turned on, so parallel agents stop fighting over one machine. Ships the `build-queue` script. |
 | [ui-qa](skills/ui-qa) | Run the app and check it the way a user would, on macOS, iOS, Android and the web. |
+| [local-tools](skills/local-tools) | Pick Packet, Tripod, Kite or Noodle over generic tools when installed: network inspection, device/web driving, macOS diagnostics, containers and local models. |
 
 ### Ship pull requests
 
@@ -105,7 +106,7 @@ Three skills ship a small program. None of them sends data anywhere except the s
 | [`build-queue`](skills/build-queue/scripts/build-queue) | A small shell script with three job slots and a `--solo` mode. Slots free themselves if a job crashes. | macOS (`lockf`) or Linux (`flock`) |
 | [`pr-watch`](skills/watch-pr/scripts/pr-watch) | Prints one line per real PR event and exits when the PR is green or ready. Standard library Python. | macOS, Linux or WSL, Python 3.9+, an authenticated [GitHub CLI](https://cli.github.com) |
 
-`ui-qa` uses existing UI drivers (Cua Driver, agent-desktop, Peekaboo, agent-device, agent-browser). Its [first-run setup](skills/ui-qa/references/macos-setup.md) covers installing them and granting macOS access.
+`ui-qa` prefers Tripod for iOS, Android and web when installed, and uses existing UI drivers (Cua Driver, agent-desktop, Peekaboo, agent-device, agent-browser) otherwise. Its [first-run setup](skills/ui-qa/references/macos-setup.md) covers installing macOS drivers and granting access. `local-tools` routes network inspection to Packet, devices/web to Tripod, macOS ports/disk/diagnostics to Kite, and containers/local models/runners to Noodle.
 
 ## Contributing
 

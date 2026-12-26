@@ -1,5 +1,7 @@
 # Web
 
+When Tripod is installed, use it to drive real mobile Safari/Chrome and desktop browsers (`browser:chrome`, `browser:safari`, `browser:firefox`, `browser:obscura`, `browser:lightpanda`) through the same `device_*` and `device_web_*` surface. Use `agent-browser` below when Tripod is not installed.
+
 Default: `agent-browser` via Bash. `agent-browser skills get core` prints the version-matched guide; `--full` adds the command reference. Specialized skills: electron, slack, exploratory testing.
 
 ```bash

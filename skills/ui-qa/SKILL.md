@@ -1,6 +1,6 @@
 ---
 name: ui-qa
-description: Drive and verify real app UI on macOS, iOS Simulator, iPhone, Android and web, using agent-device, agent-browser or desktop drivers. Use for UI QA, "run the app and check it", tapping, typing, screenshots, accessibility reads.
+description: Drive and verify real app UI on macOS, iOS Simulator, iPhone, Android and web, using Tripod for iOS, Android and web, and desktop drivers for Mac windows. Use for UI QA, "run the app and check it", tapping, typing, screenshots, accessibility reads.
 ---
 
 # UI QA
@@ -12,9 +12,10 @@ One loop everywhere: resolve the exact target, read narrowly, act by element, ve
 | Target | Primary | Also | Reference |
 | --- | --- | --- | --- |
 | macOS app window | Cua Driver | agent-desktop (scoped AX), Peekaboo (annotated/cropped captures) | below, [peekaboo](references/macos-peekaboo.md) |
-| iOS Simulator / iPhone | agent-device | sim-use (compact outline, `@N` taps), AXe (raw HID, batch, settings) | [mobile](references/mobile.md) |
-| Android emulator / device | agent-device | sim-use | [mobile](references/mobile.md) |
-| Web page | agent-browser | Playwright specs for repeatable E2E; chrome-devtools for traces | [web](references/web.md) |
+| iOS Simulator / iPhone | Tripod | agent-device, sim-use, AXe | [mobile](references/mobile.md) |
+| Android emulator / device | Tripod | agent-device, sim-use | [mobile](references/mobile.md) |
+| Web page | Tripod (`browser:chrome`, `browser:safari`, `browser:firefox`, `browser:obscura`, `browser:lightpanda`, or a phone's browser) | agent-browser, Playwright specs for repeatable E2E, chrome-devtools for traces | [web](references/web.md) |
+| App network traffic | Packet (`@getpacket/cli` / Packet Studio MCP) | chrome-devtools (web-only) | [local-tools](../local-tools/SKILL.md) |
 | Xcode build, run, test, debug | `xcodebuild` / `xcrun simctl` | `mobilebuildmcp` CLI if installed | project docs |
 
 Check the chosen CLI with `command -v` on first use. macOS setup and permissions: [first-run setup](references/macos-setup.md).

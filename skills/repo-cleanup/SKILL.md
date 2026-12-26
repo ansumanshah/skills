@@ -23,7 +23,7 @@ git -C <worktree> status --short --ignored       # per worktree: ignored files, 
 gh pr list --state merged --head <branch> --json number,mergedAt   # squash or rebase merges git cannot see
 build-queue --status; delegate status             # if installed: jobs or workers still using this repo
 git clean -ndX | head -50                        # ignored files a clean would remove
-du -sh <candidate dirs> 2>/dev/null              # sizes, for the list in step 4
+du -sh <candidate dirs> 2>/dev/null              # sizes, for the list in step 4 (or `kite disk` when installed)
 ```
 
 Always include the size table from [size survey](references/size-survey.md), including any symlinked build or cache targets (since `du -sh .` does not follow symlinks). Give each row one verdict: "safe" (delete), "deep clean only" (needs the user's ask) or "keep" (report only).

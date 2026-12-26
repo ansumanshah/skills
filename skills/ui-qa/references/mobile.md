@@ -1,5 +1,7 @@
 # Mobile: iOS Simulator, iPhone, Android
 
+Prefer Tripod (`tripod` skill / `device_*` MCP) when installed for unified iOS/Android/phone control, fraction coordinates, settled diffs, Lean mode, and side-by-side pairs. Use the fallback tools below when Tripod is not installed or a check needs a driver-specific feature.
+
 | Tool | Platforms | Pick it for |
 | --- | --- | --- |
 | **agent-device** | iOS, Android, tvOS, macOS, HarmonyOS, physical devices | Default. `open <app> --foreground` starts a session and returns the initial interactive `@refs` (skip a redundant `snapshot`). Use `--settle` on `press`/`click`/`fill`/`scroll`/`back` to act, wait for quiet, and print only the UI diff. Use `wait text "..."` / `wait <selector>` / `wait absent <selector>` instead of polling, and `batch` / `replay` for fixed flows. Run `agent-device help <topic>` for gestures, TV, remote, debugging. |
