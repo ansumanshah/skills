@@ -35,50 +35,38 @@ In a long script or a chain (`a && b && c`), wrap only the heavy step inside it:
 
 - Parallelism caps and build-cache flags are added automatically only when `build-queue` wraps the tool directly, not inside `bash -c` or a script (only `CARGO_BUILD_JOBS` reaches those). A flag you pass yourself wins.
 - `BUILD_QUEUE_XCODE_CACHE` set to an absolute path outside DerivedData shares one Xcode cache across checkouts. `BUILD_QUEUE_SWIFT_CACHE` shares one SwiftPM Clang/manifest module cache (`SWIFTPM_MODULECACHE_OVERRIDE`) across checkouts. Nothing prunes either folder, so delete them when they get large; both skip cleanly if their parent folder is unmounted.
-- On macOS APFS, running `swift build` or `swift test` in a linked git worktree with an empty `.build` automatically clones (`cp -cR`) `checkouts`, `repositories`, `artifacts`, and `workspace-state.json` from the primary worktree (`BUILD_QUEUE_SEED_SWIFT=0` to disable).
-- When a run takes over three times what the same command usually takes, it prints `build-queue: cold build (412s, usually 50s)`. That checkout built from scratch: point it at the main checkout's build output, or fix what invalidated the cache, before the next run. `--log` marks those runs in the `cold` column.
-- Read [internals](references/internals.md) when tuning slots, caps or caches, or when a job behaves unexpectedly.
+- On macOS APFS, `swift build`/`swift test` in a linked worktree with an empty `.build` clones resolved dependencies (`cp -cR`) from the primary worktree (`BUILD_QUEUE_SEED_SWIFT=0` to disable).
+- If a run takes over 3× its usual median (and 60s slower), it prints `build-queue: cold build`. Check that the checkout is using warm caches.
+- Read [internals](references/internals.md) for caps, caches, and tuning, or [hooks](references/hooks.md) to block unwrapped heavy commands mechanically with a `PreToolUse` hook.
 
 ## Keep jobs short
 
-A slot is held for the job's whole run, so a shorter job frees it sooner.
-
-- While iterating, run the narrowest test that covers the change (`swift test --filter LoginTests`, `bun test login`). Run the full suite once, before you report done.
-- A job is stopped after 30 minutes in its slot (`BUILD_QUEUE_MAX_HOLD`; 15 minutes for `--solo`) or after 10 minutes with no CPU anywhere in its process tree (`BUILD_QUEUE_STALL`, a hung download or prompt), with the reason on stderr. Keep network-only steps (downloads, `pod install` fetching artifacts) outside `build-queue`.
-- Split long verify loops, sweeps, benchmarks, and multi-device runs into chunks of about 5 to 20 minutes (by filter, shard, or single target), each its own `build-queue` run, and record progress between chunks. Never chain two heavy scripts in one wrapped call.
-- After Android work, `./gradlew --stop` returns the daemons' memory to other jobs.
-- `build-queue --log` shows each job's duration, peak memory and free memory at start. A job that runs long but stays small can drop `--solo`; one that peaks near the machine's memory needs it. Out-of-tree daemons (Gradle, Kotlin, `XCBBuildService`, Simulator) are not counted in `peak_mb`, so a small number there does not clear a Gradle, simulator or clean Xcode run for a slot.
+- Iterate with the narrowest test (`swift test --filter LoginTests`, `bun test login`). Run the full suite once before reporting done.
+- Jobs stop after 30m (`BUILD_QUEUE_MAX_HOLD`; 15m for `--solo`) or 10m with zero CPU (`BUILD_QUEUE_STALL`). Keep downloads and network-only steps outside `build-queue`.
+- Split long sweeps or multi-device runs into 5 to 20 minute chunks, each its own `build-queue` run. After Android work, run `./gradlew --stop`.
+- `build-queue --log` reports `peak_mb` (note: out-of-tree daemons like Gradle, Kotlin, `XCBBuildService`, and Simulator are excluded).
 
 ## When the slots are busy
 
-With no terminal on stdin (agents, scripts, CI) and no explicit timeout, `build-queue` waits until the job runs. `--wait` does the same anywhere. Agents should set no timeout, since a timeout is what makes a job skip. A retry of the same command in the same folder keeps its queue place for 6 hours.
+With no TTY on stdin and no explicit timeout, `build-queue` waits until the job runs (`--wait` does the same anywhere). Agents should set no timeout. Retries of the same command in the same folder keep their queue place for 6 hours.
 
-Do not poll with `sleep`. Start the job with your tool's background option and carry on until its completion notice arrives. When there is no notice, or background jobs end with your final reply (Claude Code subagents), save the exit status to a new file and wait for it in one call, repeated only if your tool's time limit cuts it off:
+Avoid `sleep` polling. Use your tool's background option and wait for completion. Where completion notices don't arrive:
 
 ```bash
 build-queue swift test >job.log 2>&1; echo $? >job.status   # in the background
 until [ -s job.status ]; do sleep 5; done; cat job.status
 ```
 
-At a terminal, or with an explicit `--timeout <sec>` / `BUILD_QUEUE_TIMEOUT`, it waits that long, then skips the command, exits `75` and prints (on stdout and stderr) who holds each slot:
+At a terminal, or with `--timeout <sec>` / `BUILD_QUEUE_TIMEOUT`, it skips after the wait, exits `75`, and prints `build-queue: skipped after <N>s` with slot holders on stdout and stderr. Exit `75` with that line means the command never ran (not a test failure). Always keep `set -o pipefail`, never run the next step after `;`, never retry in a loop, and never kill a holder.
 
-```
-build-queue: skipped after 10s
-slot 0: held 2m10s by pid 123 in ~/code/app: xcodebuild test
-```
-
-Exit `75` together with the `build-queue: skipped` line means the job never ran. It is not a test failure. Exit `75` without the line came from your command itself.
-
-A skip passes for success when the exit status is lost. Do not run the next step after `;`, pipe only after `set -o pipefail`, and never filter away the `build-queue: skipped` line. Never retry in a loop, and never kill a holder.
-
-Fairness: after a `--solo` job runs, queued `--solo` jobs let every waiting plain job go first, even ones that arrive while the first solo is running, so a build waits behind at most one solo run. `--solo` jobs are stopped after 15 minutes (`BUILD_QUEUE_SOLO_MAX_HOLD`, `0` = no cap).
+Fairness: after a `--solo` run, queued `--solo` jobs yield to all waiting plain jobs so a build waits behind at most one solo run.
 
 ## Inspect
 
 ```bash
-build-queue --status   # "free" (exit 0), or holders, waiting solo job, and queued count with oldest age (exit 1); `build-queue status` also works
-build-queue --log 10   # last 10 runs: started, waited, duration, exit, peak_mb, free_pct, mode, cold, checkout, command; `build-queue log 10` also works
-build-queue --stats 50 # summary of the last 50 runs: slot/solo/skip counts, wait times, solo share, top solo commands; `build-queue stats 50` also works
+build-queue --status   # "free" (exit 0), or holders, waiting solo, and queued count with oldest age (exit 1); `status` works too
+build-queue --log 10   # last 10 runs (duration, peak_mb, free_pct, mode, cold, checkout, command); `log` works too
+build-queue --stats 50 # summary of last 50 runs: waits, solo share, top solo commands; `stats` works too
 ```
 
-The kernel drops a slot when its job exits, so a crashed agent never leaves it stuck. Missing or non-executable commands fail fast (exit `127` / `126`) before queuing. A waiting `--solo` job stops new jobs from starting, so it is not starved. `BUILD_QUEUE_SLOTS=2` drops the third slot on a small machine.
+Locks are kernel-held, so a crash never leaves a slot stuck. Missing or non-executable commands fail fast (`127`/`126`). Set `BUILD_QUEUE_SLOTS=2` on smaller machines.

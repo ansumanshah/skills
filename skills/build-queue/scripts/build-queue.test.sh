@@ -334,4 +334,15 @@ echo "$stats_out" | grep -q '^runs: ' || fail "--stats missing runs line: $stats
 echo "$stats_out" | grep -q '^solo: ' || fail "--stats missing solo line: $stats_out"
 "$bq" stats 20 | grep -q '^runs: ' || fail "stats shorthand failed"
 
+# Optional PreToolUse hook blocks unwrapped heavy commands and allows wrapped or unrelated ones.
+hook=$here/pretool-hook
+set +e
+printf '{"tool_name":"Bash","tool_input":{"command":"swift test"}}' | "$hook" >/dev/null 2>&1; h_block=$?
+printf '{"tool_name":"Bash","tool_input":{"command":"build-queue swift test"}}' | "$hook" >/dev/null 2>&1; h_wrap=$?
+printf '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | "$hook" >/dev/null 2>&1; h_git=$?
+set -e
+[ "$h_block" -eq 2 ] || fail "pretool-hook exited $h_block for unwrapped swift test, want 2"
+[ "$h_wrap" -eq 0 ] || fail "pretool-hook exited $h_wrap for wrapped swift test, want 0"
+[ "$h_git" -eq 0 ] || fail "pretool-hook exited $h_git for git status, want 0"
+
 echo "ok: build-queue"

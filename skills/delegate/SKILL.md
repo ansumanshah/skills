@@ -88,7 +88,7 @@ delegate stop NAME --root ROOT
 
 Prefer `continue` to a new lane for follow-ups. The session keeps its context, so it does not re-read the repo. A read-only lane stays read-only: start `task --write` to make changes. Monitor a batch with one background `delegate wait` instead of polling `delegate status` in a loop.
 
-Read [batch and safety](references/batch-and-safety.md) when choosing a `root`, setting `sandbox`, `network`, `lean` or `idle_timeout`, troubleshooting retries/rate limits/failed lanes, or using a backend other than Codex for writes.
+Read [batch and safety](references/batch-and-safety.md) for `root`, `sandbox`, `network`, `lean`, `idle_timeout`, worktree env/port isolation, or troubleshooting failed lanes.
 
 ## Verify
 

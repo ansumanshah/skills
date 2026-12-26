@@ -76,7 +76,10 @@ for (const skill of skills) {
   const description = front.match(/^description:\s*(.+)$/m)?.[1]?.trim();
   if (name !== skill) errors.push(`skills/${skill}: name is "${name}"`);
   if (!description) errors.push(`skills/${skill}: no description`);
-  else if (description.length > 1024) errors.push(`skills/${skill}: description over 1024 chars`);
+  else if (description.length > 360) errors.push(`skills/${skill}: description over 360 chars (${description.length})`);
+  const body = text.replace(/^---\n[\s\S]*?\n---\n?/, "");
+  const words = body.trim().split(/\s+/).filter(Boolean).length;
+  if (words > 1200) errors.push(`skills/${skill}: body over 1200 words (${words})`);
 }
 
 for (const file of ["skills.sh.json"]) JSON.parse(readFileSync(join(root, file), "utf8"));

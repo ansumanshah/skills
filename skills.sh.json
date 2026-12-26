@@ -9,7 +9,8 @@
         "delegate",
         "build-queue",
         "ui-qa",
-        "local-tools"
+        "local-tools",
+        "handoff"
       ]
     },
     {

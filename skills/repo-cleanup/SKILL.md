@@ -52,7 +52,7 @@ git worktree prune
 delegate prune                  # if installed: preview finished lane records; add --yes when the user agrees
 ```
 
-`git worktree remove` also deletes the worktree's ignored files without asking, and those can be a `.env`, a local database or hand-made fixtures. Before removing one, check its ignored files from step 1: if any is not build output, a cache, logs or dependencies, list it and keep the worktree until the user says yes for it.
+`git worktree remove` also deletes the worktree's ignored files without asking, and those can be a `.env`, a `.worktreeinclude` file, a local database or hand-made fixtures. Before removing one, check its ignored files from step 1: if any is not build output, a cache, logs or dependencies, list it and keep the worktree until the user says yes for it.
 
 A squash-merged branch needs `git branch -D`: use it only for a branch whose PR you confirmed merged in step 1. Every other `--force` or `-D` waits for the user's yes for that named branch. Delete remote branches only when asked (`git push origin --delete <branch>`).
 

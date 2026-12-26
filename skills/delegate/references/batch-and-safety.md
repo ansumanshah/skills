@@ -17,6 +17,14 @@ Lanes start lean, without your user config, plugins or MCP servers. Lean Claude 
 
 Only use Claude, Gemini or Antigravity lanes on repos you trust, and never give a lane credentials it could push with unless you mean to.
 
+## Worktree env and port isolation
+
+Git worktrees isolate tracked files, not ignored configs or network ports. Before launching parallel write lanes that run apps or dev servers:
+
+- List ignored runtime files (such as `.env` or local config files) in `.worktreeinclude` (`.gitignore` syntax) or copy them explicitly during worktree setup so fresh lanes do not fail at startup.
+- Assign each lane a distinct `PORT` (use `kite free --json` when Kite is installed) so concurrent dev servers never collide on `:3000`.
+- Keep one database or isolated schema/file per lane when tests mutate local state.
+
 ## Limits and recovery
 
 - Capacity or overload retries wait 60, 120, 240 and 480 seconds, then the lane ends `failed`.

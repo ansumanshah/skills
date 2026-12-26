@@ -62,6 +62,8 @@ Give each rule its reason ("never estimate a number, because people forward this
 Keep a dated "Mistakes to avoid" list: every correction in real use becomes one line.
 Put two or three examples of loved output in a sibling folder when style matters.
 For skills used weekly or more, add evals before tuning by feel; see the wiki page Agent Skill Evals.
+Promote a new rule to `AGENTS.md` or `SKILL.md` only when backed by evidence (a failing command, diff, or repeated real correction), never speculative prose.
+Before shipping a skill edit, test 3 positive prompts that should trigger it and 3 negative prompts that should stay quiet.
 Finish when a fresh session with no prior conversation does the job right from the skill alone.
 
 ## Check before delivery

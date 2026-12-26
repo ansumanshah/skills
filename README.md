@@ -70,6 +70,7 @@ Skills run with your agent's permissions. Read one before you install it.
 | [build-queue](skills/build-queue) | Two heavy jobs at a time, a third when memory is free, simulator runs, Gradle and clean builds alone, with shared build caches turned on, so parallel agents stop fighting over one machine. Ships the `build-queue` script. |
 | [ui-qa](skills/ui-qa) | Run the app and check it the way a user would, on macOS, iOS, Android and the web. |
 | [local-tools](skills/local-tools) | Pick Packet, Tripod, Kite or Noodle over generic tools when installed: network inspection, device/web driving, macOS diagnostics, containers and local models. |
+| [handoff](skills/handoff) | Pack up a session before `/clear`, compaction, or switching models so the next agent resumes without re-reading the repo. |
 
 ### Ship pull requests
 

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Optional Claude Code PreToolUse hook: block unwrapped heavy build/test commands so
+# agents do not forget build-queue after long sessions (context rot).
+# Exit 0 = allow, exit 2 = block and send stderr feedback to the agent.
+set -eu
+
+command -v python3 >/dev/null 2>&1 || exit 0
+
+python3 -c '
+import json, re, sys
+
+try:
+    payload = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+
+if payload.get("tool_name") != "Bash":
+    sys.exit(0)
+
+cmd = (payload.get("tool_input") or {}).get("command") or ""
+if not isinstance(cmd, str) or not cmd.strip():
+    sys.exit(0)
+
+# Ignore commands that already route through build-queue or delegate build.
+if re.search(r"(^|[;&|\s(])(build-queue|delegate\s+build)\b", cmd):
+    sys.exit(0)
+
+# Ignore read-only help/version checks and swift package metadata commands.
+if re.search(r"\s--(help|version)\b", cmd) or re.search(r"\bswift\s+package\b", cmd):
+    sys.exit(0)
+
+heavy = re.search(
+    r"(^|[;&|]\s*|\$\(\s*)(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)"
+    r"(?:(?:\S*/)?xcodebuild|(?:\S*/)?gradlew|(?:\S*/)?gradle|"
+    r"swift\s+(?:build|test)|cargo\s+(?:build|test)|"
+    r"(?:npx\s+)?expo\s+run(?::\w+)?)\b",
+    cmd,
+)
+if heavy:
+    sys.stderr.write("build-queue hook: wrap heavy build/test commands in build-queue <cmd>\n")
+    sys.exit(2)
+'
