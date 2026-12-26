@@ -7,6 +7,7 @@
 - Before starting beside a running job, `build-queue` checks free memory and waits while it is under 20% (`BUILD_QUEUE_MIN_FREE`), printing `build-queue: waiting for memory`. A job that would run alone always starts.
 - A third job beside two needs twice that free memory (40%).
 - `--status` (or `status`) marks any job holding a slot for over 30 minutes, names any waiting `--solo` job holding the gate, shows how many slot jobs are queued, and prunes dead-PID `.ran.*` / `wait.*` state files.
+- Waiting `--solo` jobs poll `gate` non-blockingly so back-to-back solo runs re-check `older_waiter` and yield to plain jobs after a solo run finishes.
 - Before queuing, `build-queue` verifies the target command exists and is executable (exit `127` / `126`), and for direct `swift build|test` and `gradle`/`gradlew` runs fails fast (exit `73`) if the build output folder is a broken symlink whose target directory is missing.
 - SwiftPM locks a package's build folder, so a second `swift build`/`swift test` on the same package (same `--package-path` and `--scratch-path`) waits without taking a slot, leaving it to other jobs. `--solo swift build|test` runs as a slot job.
 - Slot jobs run one `xcodebuild` build or test at a time: a second one waits without taking a slot, because two can fill a 16 GB machine and `XCBBuildService` is not counted in `peak_mb`. Other tools still run beside it. An `xcodebuild` inside a script or `bash -c` is not seen.

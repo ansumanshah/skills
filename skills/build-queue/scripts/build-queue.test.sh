@@ -167,10 +167,10 @@ set +e; "$bq" --timeout 10 "$nonexec" 2>/dev/null; c126=$?; set -e
 wait "$s"
 
 # Waiting solo job is identified by --status while draining slots, and queued waiters are counted.
-"$bq" sleep 5 & a=$!
-n=0; until "$bq" --status | grep -q 'slot 0: held .*sleep 5'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "slot 0 holder not ready"; done
-"$bq" sleep 6 & b=$!
-n=0; until "$bq" --status | grep -q 'slot 1: held .*sleep 6'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "slot 1 holder not ready"; done
+"$bq" sleep 15 & a=$!
+n=0; until "$bq" --status | grep -q 'slot 0: held .*sleep 15'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "slot 0 holder not ready"; done
+"$bq" sleep 16 & b=$!
+n=0; until "$bq" --status | grep -q 'slot 1: held .*sleep 16'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "slot 1 holder not ready"; done
 kill "$a" 2>/dev/null || true; wait "$a" 2>/dev/null || true  # free slot 0 while slot 1 stays held
 BUILD_QUEUE_TIMEOUT=10 "$bq" --solo sleep 1 2>/dev/null & s=$!
 n=0; until "$bq" --status | grep -q 'slot 0: reserved for waiting solo'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "solo did not reserve slot 0"; done
@@ -254,6 +254,16 @@ sleep 0.5
 BUILD_QUEUE_TIMEOUT=30 "$bq" sh -c "echo w >> '$order'" 2>/dev/null & w=$!
 wait "$s" "$x" "$b" "$w"
 [ "$(tail -1 "$order")" = solo ] || fail "solo ran before a later plain job after a solo run: $(tr '\n' ' ' <"$order")"
+
+# Back-to-back solo jobs: a second solo that queued before a plain job still yields after the first solo ends.
+order3=$BUILD_QUEUE_STATE_DIR/order3
+"$bq" --solo sleep 6 & s1=$!
+n=0; until "$bq" --status | grep -q 'by pid .*sleep 6'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "solo1 sleep 6 not ready"; done
+BUILD_QUEUE_TIMEOUT=30 "$bq" --solo sh -c "echo solo2 >> '$order3'" 2>/dev/null & s2=$!
+sleep 1
+BUILD_QUEUE_TIMEOUT=30 "$bq" sh -c "echo plain >> '$order3'" 2>/dev/null & p1=$!
+wait "$s1" "$s2" "$p1"
+[ "$(tr '\n' ' ' <"$order3")" = "plain solo2 " ] || fail "second solo starved plain job: $(tr '\n' ' ' <"$order3")"
 
 # Solo jobs are stopped at BUILD_QUEUE_SOLO_MAX_HOLD; 0 turns the cap off.
 set +e; out=$(BUILD_QUEUE_STALL=0 BUILD_QUEUE_SOLO_MAX_HOLD=3 "$bq" --solo sh -c 'while :; do :; done' 2>&1); ch=$?; set -e

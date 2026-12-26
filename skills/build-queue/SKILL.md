@@ -23,7 +23,7 @@ build-queue bun run test
 
 | Wrap with | Jobs |
 |---|---|
-| `build-queue --solo` | anything that drives a simulator, emulator, device or virtual machine (`xcodebuild test`, `expo run`, E2E suites), Gradle, Expo prebuild, signed or release archives, Cargo release builds, clean full builds, benchmarks and timing tests |
+| `build-queue --solo` | anything that drives a simulator, emulator, device or virtual machine (`xcodebuild test`, `expo run`, E2E suites), container VMs, local AI model runs, Gradle, Expo prebuild, signed or release archives, Cargo release builds, clean full builds, benchmarks and timing tests |
 | `build-queue` | an incremental `xcodebuild build` or `build-for-testing` on warm build output (one Xcode build runs at a time), SwiftPM builds and tests, a full JS/TS or Go test suite, Cargo dev builds/tests, Tauri dev builds, packaging |
 | nothing | edits, `git`, linters, typechecks, a single fast (<2s) check, read-only commands, QA sessions, orchestration scripts, agent loops |
 
@@ -69,7 +69,7 @@ Exit `75` together with the `build-queue: skipped` line means the job never ran.
 
 A skip passes for success when the exit status is lost. Do not run the next step after `;`, pipe only after `set -o pipefail`, and never filter away the `build-queue: skipped` line. Never retry in a loop, and never kill a holder.
 
-Fairness: after a `--solo` job runs, the next `--solo` job lets every waiting plain job go first, so a build waits behind at most one solo run. `--solo` jobs are stopped after 15 minutes (`BUILD_QUEUE_SOLO_MAX_HOLD`, `0` = no cap).
+Fairness: after a `--solo` job runs, queued `--solo` jobs let every waiting plain job go first, even ones that arrive while the first solo is running, so a build waits behind at most one solo run. `--solo` jobs are stopped after 15 minutes (`BUILD_QUEUE_SOLO_MAX_HOLD`, `0` = no cap).
 
 ## Inspect
 

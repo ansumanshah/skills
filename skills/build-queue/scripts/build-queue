@@ -600,13 +600,10 @@ trap 'cleanup_outer; exit 129' HUP
 set +e
 if [ "$solo" -eq 1 ]; then
     # First let plain jobs that queued earlier go: a stream of solo jobs must not starve them.
+    # Poll gate with a non-blocking lock so a second --solo cannot hold the kernel queue ahead of
+    # plain jobs that arrive while the first --solo runs.
     deadline=$((begin + timeout))
-    while older_waiter; do
-        [ "$(date +%s)" -lt "$deadline" ] || break
-        sleep 1
-    done
-    left=$((deadline - $(date +%s))); [ "$left" -gt 0 ] || left=0
-    BUILD_QUEUE_FREE_AT_START=$(free_pct); export BUILD_QUEUE_FREE_AT_START
+    status=75
     # Hold the gate so no new job starts, then take each slot in order. nest calls
     # itself once per slot, so every lock is held by a process for the job's lifetime.
     all="" i=0
@@ -626,9 +623,17 @@ if [ "$solo" -eq 1 ]; then
         else
             exec flock -w "$t" -E 75 "$dir/slot.$i" /bin/sh -c "$s" build-queue "$s" "$dir" "$slots" "$end" $((i + 1)) "$@"
         fi'
-    lock_exec "$left" "$gate" /bin/sh -c "$nest" build-queue "$nest" "$dir" "$slots" "$deadline" 0 \
-        /bin/sh -c "$run" build-queue "$queued" "$dir" "$log" "$marker" "$all" "$@"
-    status=$?
+    while :; do
+        if ! older_waiter; then
+            BUILD_QUEUE_FREE_AT_START=$(free_pct); export BUILD_QUEUE_FREE_AT_START
+            lock_exec 0 "$gate" /bin/sh -c "$nest" build-queue "$nest" "$dir" "$slots" "$deadline" 0 \
+                /bin/sh -c "$run" build-queue "$queued" "$dir" "$log" "$marker" "$all" "$@"
+            status=$?
+            [ ! -f "$marker" ] || break
+        fi
+        [ "$(date +%s)" -lt "$deadline" ] || break
+        sleep 1
+    done
 else
     # shortcut: waiters poll once a second instead of queueing in order, so a
     # long queue is not first-come first-served.
