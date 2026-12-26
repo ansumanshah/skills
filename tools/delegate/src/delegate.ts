@@ -157,11 +157,12 @@ const EXTRA_PATH = [
   path.join(HOME, ".local/bin"),
   path.join(HOME, ".local/share/mise/shims"),
 ];
+const DEFAULT_MODEL_SENTINEL = "default";
 const DEFAULT_MODEL: Record<Backend, string> = {
-  codex: "gpt-6.1-sol",
+  codex: DEFAULT_MODEL_SENTINEL,
   claude: "sonnet",
   gemini: "auto",
-  agy: "gemini-3.8-flash-high",
+  agy: DEFAULT_MODEL_SENTINEL,
 };
 const FOOTER_READ_ONLY =
   "Standing rules for this lane.\n" +
@@ -647,8 +648,6 @@ function codexCmd(state: State, resume: boolean): string[] {
     schemaPath,
     "-o",
     path.join(state.state_dir, "report.json"),
-    "-m",
-    state.model,
     "-c",
     `model_reasoning_effort=${JSON.stringify(state.effort)}`,
     "-c",
@@ -656,6 +655,7 @@ function codexCmd(state: State, resume: boolean): string[] {
     "-c",
     `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`,
   ];
+  if (state.model && state.model !== DEFAULT_MODEL_SENTINEL) common.push("-m", state.model);
   if (state.network) common.push("-c", "sandbox_workspace_write.network_access=true");
   if (state.trust_hooks) common.push("--dangerously-bypass-hook-trust");
   if (state.lean) {
@@ -766,13 +766,12 @@ function claudeCmd(state: State, resume: boolean, sessionId: string): string[] {
     "--output-format",
     "stream-json",
     "--verbose",
-    "--model",
-    state.model,
     "--json-schema",
     JSON.stringify(schema),
     "--permission-mode",
     readOnly ? "default" : "acceptEdits",
   ];
+  if (state.model && state.model !== DEFAULT_MODEL_SENTINEL) cmd.push("--model", state.model);
   const settings = claudeSettings(hook(), Boolean(state.lean), readOnly);
   if (settings) cmd.push("--settings", settings);
   // A read-only lane ignores the repo's settings: a committed allow rule or hook could undo read-only.
@@ -898,12 +897,11 @@ function geminiCmd(state: State, resume: boolean, sessionId: string): string[] {
     "",
     "--output-format",
     "stream-json",
-    "--model",
-    state.model,
     "--approval-mode",
     readOnly ? "plan" : "yolo",
     "--skip-trust",
   ];
+  if (state.model && state.model !== DEFAULT_MODEL_SENTINEL) cmd.push("--model", state.model);
   if (state.lean) cmd.push("--extensions", "none", "--allowed-mcp-server-names", "none");
   cmd.push(resume ? "--resume" : "--session-id", sessionId);
   for (const extra of state.add_dirs ?? []) cmd.push("--include-directories", extra);
@@ -1005,10 +1003,9 @@ function agyCmd(state: State, resume: boolean, sessionId: string, promptText: st
     resolveBin("agy"),
     "--output-format",
     "stream-json",
-    "--model",
-    state.model,
     "--dangerously-skip-permissions",
   ];
+  if (state.model && state.model !== DEFAULT_MODEL_SENTINEL) cmd.push("--model", state.model);
   const schemaPath = path.join(state.state_dir, "output.schema.json");
   fs.writeFileSync(schemaPath, schemaText(state));
   cmd.push("--json-schema", schemaPath);

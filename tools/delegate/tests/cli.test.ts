@@ -1123,7 +1123,7 @@ describe("portability", () => {
     fs.writeFileSync(manifest, JSON.stringify({ root, sandbox: "read-only", lanes: [{ name: "one", dir: work, prompt }] }));
     const preview = spawnSync(BIN, ["batch", manifest, "--dry-run"], { env, encoding: "utf8" });
     expect(preview.status).toBe(0);
-    expect(preview.stdout).toContain(`one: codex/gpt-6.1-sol read-only ${work}`);
+    expect(preview.stdout).toContain(`one: codex/default read-only ${work}`);
     expect(fs.existsSync(root)).toBe(false);
   });
 
@@ -1219,7 +1219,7 @@ describe.skipIf(process.platform !== "darwin")("alerts", () => {
       { lines: [THREAD, DONE], report: { status: "done", summary: "Login works." } },
     ]);
     expect(seen(posted)).toEqual([
-      "codex", "a is done", "Codex · gpt-6.1-sol · work", "Login works.", BIN, root, "a", "report", state().run_id,
+      "codex", "a is done", "Codex · default · work", "Login works.", BIN, root, "a", "report", state().run_id,
     ]);
     expect(seen(fallback)).toEqual([]);
   });
@@ -1234,7 +1234,7 @@ describe.skipIf(process.platform !== "darwin")("alerts", () => {
     await runToEnd([{ lines: [THREAD, DONE], report }]);
     expect(seen(posted).slice(1, 4)).toEqual([
       "a needs your answer",
-      "Codex · gpt-6.1-sol · work",
+      "Codex · default · work",
       "Which port? (+2 more)",
     ]);
     expect(seen(posted).slice(-2)).toEqual(["report", state().run_id]);
@@ -1265,7 +1265,7 @@ describe.skipIf(process.platform !== "darwin")("alerts", () => {
     await runToEnd([{ lines: [THREAD, DONE], report: { status: "partial", summary } }]);
     const [script] = seen(fallback);
     expect(script).toStartWith('display notification "line one line \\"two\\" xxx');
-    expect(script).toContain('…" with title "a stopped partway" subtitle "Codex · gpt-6.1-sol · work"');
+    expect(script).toContain('…" with title "a stopped partway" subtitle "Codex · default · work"');
     const body = script!.slice("display notification ".length, script!.indexOf(" with title "));
     expect(JSON.parse(body).length).toBeLessThanOrEqual(220);
   });
@@ -1534,7 +1534,7 @@ describe("quick commands", () => {
     const st = laneState("to-agy");
     expect(st).toMatchObject({
       backend: "agy",
-      model: "gemini-3.8-flash-high",
+      model: "default",
       resolved_model: "gemini-3.8-flash-high",
       thread_id: "agy-conv-1",
       session_started: true,
@@ -1542,6 +1542,7 @@ describe("quick commands", () => {
       usage: { input: 150, cached: 50, output: 35 },
     });
     const argv = calls().at(-1)!.argv;
+    expect(argv).not.toContain("--model");
     expect(argv).toContain("--mode");
     expect(argv[argv.indexOf("--mode") + 1]).toBe("plan");
     expect(argv).toContain("--json-schema");
