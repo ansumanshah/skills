@@ -6,12 +6,14 @@
 #   build-queue --solo <command> [args...]      run it alone (simulator or device runs, Gradle, VM, archives, clean builds)
 #   build-queue --status | status               free (exit 0) or who holds what (exit 1)
 #   build-queue --log [n] | log [n]             last n runs and skips, with peak memory (default 20)
+#   build-queue --stats [n] | stats [n]         summary of the last n runs: waits, solo share, top solo commands (default 50)
 #
 # Options (before the command):
 #   --solo             wait for every slot and run alone
 #   --wait             queue until the job runs (never skips)
 #   --timeout <sec>    seconds to wait for a slot (overrides BUILD_QUEUE_TIMEOUT)
 #
+# BUILD_QUEUE_SOLO       set to off (or 0) to disallow --solo and run every job in a normal slot (default: on)
 # BUILD_QUEUE_MAX_HOLD   seconds a job may hold its slot before it is stopped (default 1800, 0 = no cap)
 # BUILD_QUEUE_SOLO_MAX_HOLD  the same cap for --solo jobs (default 900, 0 = no cap; falls back to BUILD_QUEUE_MAX_HOLD when only that is set)
 # BUILD_QUEUE_STALL      seconds of zero CPU across the job's process tree before it is stopped (default 600, 0 = off)
@@ -168,14 +170,64 @@ describe() {
             echo 'a solo job is waiting for the slots or running'
         fi
     fi
-    waiting=0
+    waiting=0 oldest_ts=''
     for wf in "$dir"/wait.*; do
         [ -f "$wf" ] || continue
         wpid=${wf##*.}
         case $wpid in '' | *[!0-9]*) continue ;; esac
-        if alive "$wpid"; then waiting=$((waiting + 1)); else rm -f "$wf"; fi
+        if alive "$wpid"; then
+            waiting=$((waiting + 1))
+            wts=$(cat "$wf" 2>/dev/null || true)
+            case $wts in '' | *[!0-9]*) ;; *)
+                if [ -z "$oldest_ts" ] || [ "$wts" -lt "$oldest_ts" ]; then oldest_ts=$wts; fi ;;
+            esac
+        else
+            rm -f "$wf"
+        fi
     done
-    [ "$waiting" -eq 0 ] || printf 'queued: %s slot job(s) waiting\n' "$waiting"
+    if [ "$waiting" -gt 0 ]; then
+        if [ -n "$oldest_ts" ]; then
+            ow=$(( $(date +%s) - oldest_ts )); [ "$ow" -ge 0 ] || ow=0
+            printf 'queued: %s slot job(s) waiting (oldest %dm%02ds)\n' "$waiting" $((ow / 60)) $((ow % 60))
+        else
+            printf 'queued: %s slot job(s) waiting\n' "$waiting"
+        fi
+    fi
+}
+
+show_stats() {
+    case $1 in '' | *[!0-9]*) echo 'build-queue: --stats takes a whole number' >&2; exit 64 ;; esac
+    tail -n +2 "$log" | tail -n "$1" | awk -F'\t' '
+        NF >= 10 {
+            n++; waited += $2
+            if ($2 > maxw) maxw = $2
+            if ($4 == "skip") { skips++; next }
+            if ($7 == "solo") {
+                solo++; solo_s += $3
+                if ($5 + 0 < 2048) low_solo++
+                scmd[$10] += $3
+            } else {
+                slot++; slot_s += $3
+            }
+        }
+        END {
+            if (n == 0) { print "runs: 0"; exit }
+            printf "runs: %d (slot %d, solo %d, skip %d)\n", n, slot, solo, skips
+            printf "wait: avg %ds, max %ds\n", int(waited / n + 0.5), maxw
+            tot = slot_s + solo_s
+            pct = (tot > 0) ? int((solo_s * 100) / tot + 0.5) : 0
+            printf "solo: %ds / %ds (%d%% of runtime); %d solo run(s) peaked under 2048 MB\n", solo_s, tot, pct, low_solo
+            if (solo > 0) {
+                print "top solo commands:"
+                for (k = 1; k <= 3; k++) {
+                    best = ""; best_s = -1
+                    for (c in scmd) if (scmd[c] > best_s) { best_s = scmd[c]; best = c }
+                    if (best == "") break
+                    printf "  %5ds  %s\n", best_s, best
+                    delete scmd[best]
+                }
+            }
+        }'
 }
 
 case ${1:-} in
@@ -227,6 +279,11 @@ log)
     if [ $# -eq 1 ] || { [ $# -eq 2 ] && case $2 in '' | *[!0-9]*) false ;; *) true ;; esac; }; then
         { head -1 "$log"; tail -n +2 "$log" | tail -n "${2:-20}"; } | column -t -s "$(printf '\t')"; exit 0
     fi ;;
+--stats) show_stats "${2:-50}"; exit 0 ;;
+stats)
+    if [ $# -eq 1 ] || { [ $# -eq 2 ] && case $2 in '' | *[!0-9]*) false ;; *) true ;; esac; }; then
+        show_stats "${2:-50}"; exit 0
+    fi ;;
 esac
 
 solo=0
@@ -262,6 +319,31 @@ slot)
     fi
     exec "$@" ;;
 esac
+
+# Kill-switch and auto-downgrade: keep --solo off when disallowed or for known slot-safe tools.
+if [ "$solo" -eq 1 ]; then
+    case ${BUILD_QUEUE_SOLO:-on} in
+    0 | off | OFF | false | FALSE)
+        echo 'build-queue: --solo is disabled (BUILD_QUEUE_SOLO=off); running in a normal slot' >&2
+        solo=0 ;;
+    *)
+        case ${1##*/} in
+        bun | npm | pnpm | yarn | go | pytest)
+            printf 'build-queue: %s runs as a slot job, not --solo (drop --solo; reserve it for benchmarks, VMs/simulators or jobs that OOM beside others)\n' "${1##*/}" >&2
+            solo=0 ;;
+        cargo)
+            cargo_heavy=0
+            for a in "$@"; do
+                [ "$a" = -- ] && break
+                case $a in --release | bench) cargo_heavy=1; break ;; esac
+            done
+            if [ "$cargo_heavy" -eq 0 ]; then
+                echo 'build-queue: cargo runs as a slot job, not --solo (drop --solo; reserve it for benchmarks, VMs/simulators or jobs that OOM beside others)' >&2
+                solo=0
+            fi ;;
+        esac ;;
+    esac
+fi
 
 # Fail fast before queuing if the target command is missing or not executable.
 case $1 in
@@ -529,7 +611,15 @@ run='
     kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
     if [ -s "$marker.peak.reason" ]; then echo "build-queue: stopped the job: it $(cat "$marker.peak.reason")" >&2; rm -f "$marker.peak.reason"; fi
     peak=$(cat "$marker.peak" 2>/dev/null || echo 0); rm -f "$marker.peak"
+    peak_mb=$((peak / 1024))
     ran=$(( $(date +%s) - start ))
+    if [ "$BUILD_QUEUE_MODE" = solo ] && [ "$ran" -ge 5 ] && [ "$peak_mb" -lt 2048 ]; then
+        cmd_base=${BUILD_QUEUE_ORIG_CMD%% *}; cmd_base=${cmd_base##*/}
+        case $cmd_base in
+        xcodebuild | gradle | gradlew) ;;
+        *) echo "build-queue: note: --solo job peaked at ${peak_mb} MB; use a plain slot next time unless it is timing-sensitive or drives a VM/simulator" >&2 ;;
+        esac
+    fi
     # Cold: over three times the median of this repo+command'"'"'s last 20 clean runs, and at least a minute slower.
     usual=$(CMD="$BUILD_QUEUE_ORIG_CMD" ROOTS="$BUILD_QUEUE_REPO_ROOTS" awk -F"\t" '\''
         BEGIN { n = split(ENVIRON["ROOTS"], r, "\n") }
@@ -546,7 +636,7 @@ run='
     fi
     ts=$(date -r "$start" +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -d "@$start" +%Y-%m-%dT%H:%M:%S 2>/dev/null || echo "$start")
     printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$ts" "$waited" \
-        "$ran" "$status" "$((peak / 1024))" "$BUILD_QUEUE_FREE_AT_START" "$BUILD_QUEUE_MODE" "$cold" "$BUILD_QUEUE_PWD" "$BUILD_QUEUE_ORIG_CMD" >>"$log" 2>/dev/null || true
+        "$ran" "$status" "$peak_mb" "$BUILD_QUEUE_FREE_AT_START" "$BUILD_QUEUE_MODE" "$cold" "$BUILD_QUEUE_PWD" "$BUILD_QUEUE_ORIG_CMD" >>"$log" 2>/dev/null || true
     # Cap log growth so cold-build scans stay fast.
     # shortcut: a row appended by another job during the trim is lost, lock the trim if the log must be exact.
     if [ "$(wc -l <"$log" 2>/dev/null || echo 0)" -gt 5000 ]; then
@@ -599,6 +689,7 @@ trap 'cleanup_outer; exit 129' HUP
 
 set +e
 if [ "$solo" -eq 1 ]; then
+    echo 'build-queue: using --solo (blocks every slot); drop --solo unless this job is timing-sensitive, drives a VM/simulator, or needs all RAM' >&2
     # First let plain jobs that queued earlier go: a stream of solo jobs must not starve them.
     # Poll gate with a non-blocking lock so a second --solo cannot hold the kernel queue ahead of
     # plain jobs that arrive while the first --solo runs.

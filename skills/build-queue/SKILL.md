@@ -5,7 +5,7 @@ description: Queue heavy builds and tests so parallel agents share one machine; 
 
 # Build queue
 
-Two heavy jobs run at once across every repo, worktree and agent, and a third joins when memory is free (`BUILD_QUEUE_SLOTS` changes the number). A `--solo` job waits for every slot and runs alone. Everything else runs unwrapped.
+Two heavy jobs run at once across every repo, worktree and agent, and a third joins when memory is free (`BUILD_QUEUE_SLOTS` changes the number). Default to plain `build-queue <cmd>`. Treat `--solo` as a last resort, because it drains and locks every slot on the machine. Everything else runs unwrapped.
 
 Works on macOS (`/usr/bin/lockf`) and Linux (`flock`). If `build-queue` is not on PATH, the copy that ships with this skill is `scripts/build-queue` next to this file. Offer the user `mkdir -p ~/.local/bin && install -m 755 <this skill's folder>/scripts/build-queue ~/.local/bin/build-queue` and install only on their yes. Until it is installed, run commands unwrapped and say that nothing is limiting parallel builds.
 
@@ -23,9 +23,11 @@ build-queue bun run test
 
 | Wrap with | Jobs |
 |---|---|
-| `build-queue --solo` | anything that drives a simulator, emulator, device or virtual machine (`xcodebuild test`, `expo run`, E2E suites), container VMs, local AI model runs, Gradle, Expo prebuild, signed or release archives, Cargo release builds, clean full builds, benchmarks and timing tests |
-| `build-queue` | an incremental `xcodebuild build` or `build-for-testing` on warm build output (one Xcode build runs at a time), SwiftPM builds and tests, a full JS/TS or Go test suite, Cargo dev builds/tests, Tauri dev builds, packaging |
+| `build-queue --solo` | last resort: timing-sensitive benchmarks, simulator/emulator/device or VM runs (`xcodebuild test`, `expo run`, E2E suites), container VMs, local AI model runs, Gradle, and clean/release archives that OOM beside another build |
+| `build-queue` | default: incremental `xcodebuild build` or `build-for-testing` (one Xcode build runs at a time), SwiftPM builds and tests, JS/TS/Go/Python test suites, Cargo builds/tests, Tauri dev builds, packaging |
 | nothing | edits, `git`, linters, typechecks, a single fast (<2s) check, read-only commands, QA sessions, orchestration scripts, agent loops |
+
+Slot-safe tools (`swift build|test`, `bun`, `npm`, `pnpm`, `yarn`, `go`, `pytest`, and dev `cargo`) are auto-downgraded from `--solo` to a plain slot. Set `BUILD_QUEUE_SOLO=off` to disallow `--solo` everywhere and run every job in a normal slot.
 
 In a long script or a chain (`a && b && c`), wrap only the heavy step inside it: `prep && build-queue --solo ./gradlew test && report`. Put environment variables before `build-queue` (`FOO=1 build-queue swift test`) and avoid wrapping commands in `bash -c`, which hides the tool from parallelism caps and caches and encourages bundling multiple heavy steps into one hold. If a wrapped script calls `build-queue` again internally, it passes straight through without taking a second slot (except nesting `--solo` inside a slot job, which waits for a slot and then exits `64` instead of deadlocking: pass `--solo` on the outer call or let the script call `build-queue` itself).
 
@@ -74,8 +76,9 @@ Fairness: after a `--solo` job runs, queued `--solo` jobs let every waiting plai
 ## Inspect
 
 ```bash
-build-queue --status   # "free" (exit 0), or holders, waiting solo job, and queued count (exit 1); `build-queue status` also works
+build-queue --status   # "free" (exit 0), or holders, waiting solo job, and queued count with oldest age (exit 1); `build-queue status` also works
 build-queue --log 10   # last 10 runs: started, waited, duration, exit, peak_mb, free_pct, mode, cold, checkout, command; `build-queue log 10` also works
+build-queue --stats 50 # summary of the last 50 runs: slot/solo/skip counts, wait times, solo share, top solo commands; `build-queue stats 50` also works
 ```
 
 The kernel drops a slot when its job exits, so a crashed agent never leaves it stuck. Missing or non-executable commands fail fast (exit `127` / `126`) before queuing. A waiting `--solo` job stops new jobs from starting, so it is not starved. `BUILD_QUEUE_SLOTS=2` drops the third slot on a small machine.

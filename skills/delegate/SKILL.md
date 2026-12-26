@@ -57,7 +57,7 @@ One file per lane, in this order. The tool adds its standing rules and any `shar
 2. Files to read first.
 3. Numbered deliverables, each checkable.
 4. Allowlist: the only files the lane may change.
-5. The check that proves the work done, run as `delegate build -- <cmd>` (`delegate build --solo -- <cmd>` for simulator or device runs, Gradle, E2E, archives and clean builds). With `build-queue` installed this shares its machine-wide slots; otherwise delegate keeps two build slots of its own. For read-only investigation batches on a shared machine, explicitly tell lanes not to build, test, benchmark, or start daemons so heavy checks stay in the lead session.
+5. The check that proves the work done, run as `delegate build -- <cmd>` (reserve `delegate build --solo -- <cmd>` strictly for timing-sensitive benchmarks, simulator/emulator/VM runs, Gradle, or OOM-prone release archives). With `build-queue` installed this shares its machine-wide slots; otherwise delegate keeps two build slots of its own. For read-only investigation batches on a shared machine, explicitly tell lanes not to build, test, benchmark, or start daemons so heavy checks stay in the lead session.
 6. Report rule: status `needs_input` with questions if a decision is the user's, `partial` if items are left.
 
 Put text every lane shares in one `shared_context` file. The same prefix across lanes means cached input tokens.

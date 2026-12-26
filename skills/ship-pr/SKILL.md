@@ -38,7 +38,7 @@ Stay active until the PR merges. Wait on the watcher. Do not end your turn while
 Proof is evidence you saw this session. Memory and assumption do not count.
 
 - Reproduce the problem, then show it passing.
-- Run the CI checks locally before pushing. Use `build-queue <command>` when installed, and `build-queue --solo` for full CI parity or timing-sensitive suites that flake under CPU contention.
+- Run the CI checks locally before pushing. Default to `build-queue <command>` when installed; reserve `build-queue --solo` for timing-sensitive benchmarks, simulator/VM runs, or Gradle/OOM-prone release builds.
 - If no test covers the change, add one failing test, then show it pass.
 - For UI, run the real app with the `ui-qa` skill, inspect the rendered screenshots, and include key screenshot evidence in the PR or report.
 - After pushing or tagging, confirm CI started and turned green (`watch-pr` or `gh run list -L 5`) before reporting done.

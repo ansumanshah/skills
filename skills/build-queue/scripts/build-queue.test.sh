@@ -7,7 +7,7 @@ bq=$here/build-queue
 # Isolate from any user-configured BUILD_QUEUE_* environment variables.
 unset BUILD_QUEUE_SLOTS BUILD_QUEUE_MIN_FREE BUILD_QUEUE_JOBS BUILD_QUEUE_TIMEOUT \
     BUILD_QUEUE_XCODE_CACHE BUILD_QUEUE_SWIFT_CACHE BUILD_QUEUE_SEED_SWIFT SWIFTPM_MODULECACHE_OVERRIDE \
-    BUILD_QUEUE_MAX_HOLD BUILD_QUEUE_STALL BUILD_QUEUE_SOLO_MAX_HOLD BUILD_QUEUE_HELD BUILD_QUEUE_COLD_MIN
+    BUILD_QUEUE_MAX_HOLD BUILD_QUEUE_STALL BUILD_QUEUE_SOLO_MAX_HOLD BUILD_QUEUE_SOLO BUILD_QUEUE_HELD BUILD_QUEUE_COLD_MIN
 BUILD_QUEUE_STATE_DIR=$(mktemp -d); export BUILD_QUEUE_STATE_DIR
 BUILD_QUEUE_FAKE_FREE=30; export BUILD_QUEUE_FAKE_FREE  # real memory must not decide the timing tests; 30% allows two jobs, not three
 trap 'rm -rf "$BUILD_QUEUE_STATE_DIR"' EXIT
@@ -175,7 +175,7 @@ kill "$a" 2>/dev/null || true; wait "$a" 2>/dev/null || true  # free slot 0 whil
 BUILD_QUEUE_TIMEOUT=10 "$bq" --solo sleep 1 2>/dev/null & s=$!
 n=0; until "$bq" --status | grep -q 'slot 0: reserved for waiting solo'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "solo did not reserve slot 0"; done
 BUILD_QUEUE_TIMEOUT=10 "$bq" true 2>/dev/null & q=$!
-n=0; until "$bq" --status | grep -q 'queued: 1 slot job(s) waiting'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "queued waiter not counted"; done
+n=0; until "$bq" --status | grep -q 'queued: 1 slot job(s) waiting (oldest '; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "queued waiter not counted with oldest age"; done
 drain_out=$("$bq" --status || true)
 echo "$drain_out" | grep -q 'solo waiting .*sleep 1' || fail "waiting solo not named in status: $drain_out"
 kill "$b" 2>/dev/null || true; wait "$b" 2>/dev/null || true
@@ -313,5 +313,25 @@ echo "$out" | grep -q 'without a slot' || fail "no wait message for the running 
 for j in "$a" "$b" "$c"; do wait "$j" || fail "a queued xcodebuild never ran"; done
 [ "$(tr '\n' ' ' <"$spans")" = "start end start end start end " ] || fail "slot xcodebuilds overlapped: $(tr '\n' ' ' <"$spans")"
 [ "$("$bq" --status)" = free ] || fail "xcodebuild jobs left a slot held"
+
+# BUILD_QUEUE_SOLO=off disables --solo and runs in a normal slot.
+out=$(BUILD_QUEUE_SOLO=off "$bq" --solo true 2>&1)
+echo "$out" | grep -q 'BUILD_QUEUE_SOLO=off' || fail "BUILD_QUEUE_SOLO=off did not print disabled message: $out"
+[ "$(tail -1 "$BUILD_QUEUE_STATE_DIR/log.tsv" | cut -f7)" = slot ] || fail "BUILD_QUEUE_SOLO=off did not run as slot"
+
+# Auto-downgrade slot-safe tools from --solo, while cargo --release stays solo.
+for tool in bun cargo; do printf '#!/bin/sh\necho "$*"\n' >"$bin/$tool"; chmod +x "$bin/$tool"; done
+"$bq" --solo "$bin/bun" test >/dev/null 2>&1
+[ "$(tail -1 "$BUILD_QUEUE_STATE_DIR/log.tsv" | cut -f7)" = slot ] || fail "--solo bun test was not downgraded to slot"
+"$bq" --solo "$bin/cargo" test >/dev/null 2>&1
+[ "$(tail -1 "$BUILD_QUEUE_STATE_DIR/log.tsv" | cut -f7)" = slot ] || fail "--solo cargo test was not downgraded to slot"
+"$bq" --solo "$bin/cargo" build --release >/dev/null 2>&1
+[ "$(tail -1 "$BUILD_QUEUE_STATE_DIR/log.tsv" | cut -f7)" = solo ] || fail "--solo cargo build --release did not stay solo"
+
+# --stats and stats shorthand print runs and solo share.
+stats_out=$("$bq" --stats 20)
+echo "$stats_out" | grep -q '^runs: ' || fail "--stats missing runs line: $stats_out"
+echo "$stats_out" | grep -q '^solo: ' || fail "--stats missing solo line: $stats_out"
+"$bq" stats 20 | grep -q '^runs: ' || fail "stats shorthand failed"
 
 echo "ok: build-queue"
