@@ -35,7 +35,7 @@ Tripod controls iOS Simulators, Android Emulators, physical iPhones/Android phon
 The `kite` CLI uses native macOS APIs (`libproc`, `getattrlistbulk`) and structured `--json` output, replacing slow or fragile `lsof`, `du`, `ps` and `top` parsing.
 
 - What it does better: `kite free --json` finds the next open port while skipping live listeners and `PORTS.md`; `kite disk [path] --json` reports fast allocated directory sizes; `kite diagnose --json` summarizes CPU, memory, thermal, disk and port issues; `kite agents --json` lists active coding agent processes.
-- Commands: `kite status --json`, `kite ports --json`, `kite who <port> --json`, `kite free [port] --json`, `kite disk [path] --json`, `kite find <query> --json`, `kite clip`, `kite diagnose --json`, `kite agents --json`.
+- Commands: `kite status --json`, `kite ports --json`, `kite who <port> --json`, `kite free [port] --json`, `kite disk [path] --json`, `kite find <query>`, `kite clip`, `kite diagnose --json`, `kite agents --json`.
 - Confirm process ownership with `kite who <port> --json` before calling `kite stop <port> --yes`.
 - Done when the query returns the verified JSON evidence (or the requested port is freed).
 
