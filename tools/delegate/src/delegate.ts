@@ -2641,6 +2641,52 @@ function reviewTarget(top: string, baseArg: string | undefined): string {
   );
 }
 
+/** Inline the git diff into the brief for backends without shell/file tools (local). */
+function inlineReviewDiff(top: string, baseArg: string | undefined): string {
+  const MAX = 12_000;
+  const parts: string[] = [];
+  const status = git(top, "status", "--short").out;
+  if (status) parts.push(`git status --short:\n${status}`);
+  if (baseArg) {
+    const branchDiff = git(top, "diff", "--no-ext-diff", `${baseArg}...HEAD`).out;
+    if (branchDiff) parts.push(branchDiff);
+  }
+  const workDiff = git(top, "diff", "--no-ext-diff", "HEAD").out;
+  if (workDiff) {
+    parts.push(workDiff);
+  }
+  const untracked = git(top, "ls-files", "--others", "--exclude-standard").out;
+  if (untracked) {
+    for (const rel of untracked.split("\n").filter(Boolean).slice(0, 10)) {
+      try {
+        const full = path.join(top, rel);
+        const stat = fs.statSync(full);
+        if (!stat.isFile() || stat.size > 8192) continue;
+        const buf = fs.readFileSync(full);
+        if (buf.includes(0)) continue; // skip binary files
+        parts.push(`--- /dev/null\n+++ b/${rel}\n${buf.toString("utf8")}`);
+      } catch {}
+    }
+  }
+  if (!workDiff && !untracked && !baseArg) {
+    const remoteHead = git(top, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
+    for (const candidate of [remoteHead.ok ? remoteHead.out : "", "main", "master"].filter(Boolean)) {
+      const base = git(top, "rev-parse", "--verify", "--quiet", `${candidate}^{commit}`);
+      if (!base.ok) continue;
+      const d = git(top, "diff", "--no-ext-diff", `${base.out}...HEAD`).out;
+      if (d) {
+        parts.push(d);
+        break;
+      }
+    }
+  }
+  const combined = parts.join("\n\n").trim();
+  if (!combined) return "";
+  return combined.length > MAX
+    ? `${combined.slice(0, MAX)}\n... [diff truncated at ${MAX} chars]`
+    : combined;
+}
+
 const QUICK_FLAGS = [
   "root",
   "backend",
@@ -2681,6 +2727,8 @@ async function cmdReview(argv: string[]): Promise<void> {
   const root = abs(v("root")!);
   const branch = git(here, "branch", "--show-current").out;
   const backend = otherBackend(v("backend"), "review");
+  const localDiff = backend === "local" ? inlineReviewDiff(here, v("base")) : "";
+  const fullBrief = localDiff ? `${brief}\n\n## Diff\n\n\`\`\`diff\n${localDiff}\n\`\`\`` : brief;
   const name = v("name") ?? freshName(root, `review ${branch || path.basename(here)}`);
   claimLane(root, name, backend, here);
   await startQuick({
@@ -2690,7 +2738,7 @@ async function cmdReview(argv: string[]): Promise<void> {
     backend,
     dir: here,
     origin: here,
-    brief,
+    brief: fullBrief,
     sandbox: "read-only",
     schema: "review",
     effort: "high",

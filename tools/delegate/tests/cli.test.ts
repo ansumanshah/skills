@@ -2547,4 +2547,48 @@ exec "$TEST_GIT" "$@"
     expect(res.status).toBe(1);
     expect(res.stderr).toContain("read-only");
   });
+
+  test("local review embeds the git diff in the prompt", async () => {
+    let sawUserPrompt = "";
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { messages?: Array<{ role: string; content: string }> };
+        sawUserPrompt = body.messages?.find((m) => m.role === "user")?.content ?? "";
+        return Response.json({
+          model: "qwen3.5-4b",
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: JSON.stringify({ status: "done", summary: "diff reviewed", findings: [] }),
+              },
+            },
+          ],
+        });
+      },
+    });
+    try {
+      fs.writeFileSync(path.join(repo, "file.txt"), "changed line for local review\n");
+      const proc = Bun.spawn(
+        [BIN, "review", "--backend", "local", "--name", "local-rev", "--root", root],
+        {
+          cwd: repo,
+          env: { ...callerEnv, DELEGATE_LOCAL_URL: `http://127.0.0.1:${server.port}/v1` },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [status, stdout, stderr] = await Promise.all([
+        proc.exited,
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+      expect(status, stderr).toBe(0);
+      expect(stdout).toContain("diff reviewed");
+      expect(sawUserPrompt).toContain("changed line for local review");
+    } finally {
+      server.stop(true);
+    }
+  });
 });
