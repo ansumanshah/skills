@@ -582,7 +582,6 @@ BUILD_QUEUE_TICKET=$ticket; export BUILD_QUEUE_TICKET
 run='
     queued=$1 dir=$2 log=$3 marker=$4 held=$5; : >"$marker"; shift 5
     rm -f "$dir/wait.$BUILD_QUEUE_WAITER" "$BUILD_QUEUE_TICKET"  # running now, no longer waiting
-    printf "%s\n" "$BUILD_QUEUE_MODE" >"$dir/last_mode"
     [ "$BUILD_QUEUE_MODE" != solo ] || rm -f "$dir/holder.gate"
     start=$(date +%s); waited=$((start - queued))
     [ "$waited" -eq 0 ] || echo "build-queue: started after waiting ${waited}s" >&2
@@ -642,6 +641,7 @@ run='
     if [ "$(wc -l <"$log" 2>/dev/null || echo 0)" -gt 5000 ]; then
         { head -1 "$log"; tail -n 2000 "$log"; } >"$log.tmp.$$" 2>/dev/null && mv -f "$log.tmp.$$" "$log" 2>/dev/null || rm -f "$log.tmp.$$"
     fi
+    [ "$BUILD_QUEUE_MODE" != solo ] || date +%s >"$dir/last_solo_end"
     exit "$status"
 '
 marker=$dir/.ran.$$
@@ -649,14 +649,15 @@ marker=$dir/.ran.$$
 # True while a plain job that queued before this one is still waiting for a slot.
 # Right after a solo job ran, every waiting plain job counts, so a build waits at most one solo run.
 older_waiter() {
-    last=$(cat "$dir/last_mode" 2>/dev/null || true)
+    last_solo=$(cat "$dir/last_solo_end" 2>/dev/null || true)
+    case $last_solo in '' | *[!0-9]*) last_solo=0 ;; esac
     for f in "$dir"/wait.*; do
         [ -f "$f" ] || continue
         pid=${f##*.}
         if ! alive "$pid"; then rm -f "$f"; continue; fi
         ts=$(cat "$f" 2>/dev/null || true)
         case $ts in '' | *[!0-9]*) continue ;; esac
-        [ "$ts" -le "$queued" ] || [ "$last" = solo ] && return 0
+        [ "$ts" -le "$queued" ] || [ "$ts" -le "$last_solo" ] && return 0
     done
     return 1
 }

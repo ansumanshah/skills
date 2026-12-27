@@ -14,14 +14,14 @@ trap 'rm -rf "$BUILD_QUEUE_STATE_DIR"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 try() { set +e; BUILD_QUEUE_TIMEOUT=0 "$bq" "$@" 2>/dev/null; code=$?; set -e; }
 # Wait up to 10 s for N holders of a 'sleep 3' job: a loaded machine can take over a second to start one.
-holders() { n=0; while [ "$n" -lt 20 ]; do [ "$("$bq" --status | grep -c 'by pid .*sleep 3')" -ge "$1" ] && return 0; sleep 0.5; n=$((n + 1)); done; return 1; }
+holders() { n=0; while [ "$n" -lt 20 ]; do [ "$("$bq" --status | grep -c 'by pid .*sleep [0-9]')" -ge "$1" ] && return 0; sleep 0.5; n=$((n + 1)); done; return 1; }
 
 [ "$("$bq" --status)" = free ] || fail "fresh state not free"
 "$bq" sh -c 'exit 3' && fail "exit status not passed through" || [ $? -eq 3 ] || fail "wrong exit"
 
 # Two slots: two jobs run at once, a third is skipped.
-"$bq" sleep 3 & a=$!
-"$bq" sleep 3 & b=$!
+"$bq" sleep 5 & a=$!
+"$bq" sleep 5 & b=$!
 holders 2 || fail "status does not name both holders"
 try true; [ "$code" -eq 75 ] || fail "third job exited $code, want 75"
 BUILD_QUEUE_FAKE_FREE=100 "$bq" true || fail "third slot did not open with memory to spare"
@@ -245,8 +245,8 @@ wait "$a" "$b"; wait "$w" || fail "unattended job never ran"
 
 # After a solo run, the next solo yields to every waiting plain job, even ones that queued after it.
 order=$BUILD_QUEUE_STATE_DIR/order2
-"$bq" --solo sleep 6 & s=$!
-n=0; until "$bq" --status | grep -q 'by pid .*sleep 6'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "solo sleep 6 not ready"; done
+"$bq" --solo sleep 8 & s=$!
+n=0; until "$bq" --status | grep -q 'by pid .*sleep 8'; do sleep 0.2; n=$((n + 1)); [ "$n" -lt 25 ] || fail "solo sleep 8 not ready"; done
 BUILD_QUEUE_TIMEOUT=30 "$bq" sh -c "echo x >> '$order'" 2>/dev/null & x=$!
 sleep 0.5
 BUILD_QUEUE_TIMEOUT=30 "$bq" --solo sh -c "echo solo >> '$order'" 2>/dev/null & b=$!
