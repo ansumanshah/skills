@@ -84,8 +84,8 @@ for (const skill of skills) {
 
 for (const file of ["skills.sh.json"]) JSON.parse(readFileSync(join(root, file), "utf8"));
 
-// One plugin, four stores: every manifest must parse and carry the same version.
-const MANIFESTS = [".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json", "gemini-extension.json"];
+// One plugin, four stores + delegate binary: every manifest must parse and carry the same version.
+const MANIFESTS = [".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", ".codex-plugin/plugin.json", ".agents/plugins/marketplace.json", "gemini-extension.json", "tools/delegate/package.json"];
 const versions = new Map<string, string>();
 for (const file of MANIFESTS) {
   try {
@@ -97,6 +97,10 @@ for (const file of MANIFESTS) {
     errors.push(`${file}: ${String(error)}`);
   }
 }
+const delegateSrc = "tools/delegate/src/delegate.ts";
+const delegateVersion = readFileSync(join(root, delegateSrc), "utf8").match(/^const VERSION = "([^"]+)";/m)?.[1];
+if (delegateVersion) versions.set(delegateSrc, delegateVersion);
+else errors.push(`${delegateSrc}: no VERSION constant`);
 if (new Set(versions.values()).size > 1) errors.push(`plugin versions differ: ${[...versions].map(([f, v]) => `${f}=${v}`).join(", ")}`);
 
 if (errors.length) {

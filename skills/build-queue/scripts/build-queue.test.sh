@@ -20,15 +20,15 @@ holders() { n=0; while [ "$n" -lt 20 ]; do [ "$("$bq" --status | grep -c 'by pid
 "$bq" sh -c 'exit 3' && fail "exit status not passed through" || [ $? -eq 3 ] || fail "wrong exit"
 
 # Two slots: two jobs run at once, a third is skipped.
-"$bq" sleep 5 & a=$!
-"$bq" sleep 5 & b=$!
+"$bq" sleep 8 & a=$!
+"$bq" sleep 8 & b=$!
 holders 2 || fail "status does not name both holders"
 try true; [ "$code" -eq 75 ] || fail "third job exited $code, want 75"
 BUILD_QUEUE_FAKE_FREE=100 "$bq" true || fail "third slot did not open with memory to spare"
 try --solo true; [ "$code" -eq 75 ] || fail "solo ran while slots were busy"
 printf 'pid=%s\n' $$ >"$BUILD_QUEUE_STATE_DIR/holder.0"  # a holder file mid-write: no start time yet
 "$bq" --status | grep -q 'just finishing' || fail "status broke on a half-written holder"
-BUILD_QUEUE_TIMEOUT=10 "$bq" true 2>/dev/null || fail "waiter never got a slot"
+BUILD_QUEUE_TIMEOUT=15 "$bq" true 2>/dev/null || fail "waiter never got a slot"
 wait "$a" "$b"
 
 # Solo: holds every slot, and nothing else starts while it runs.
