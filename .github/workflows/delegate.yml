@@ -17,40 +17,88 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: '1.4.4'
       - run: bun scripts/check.ts
-      - name: Test skills and build, test and package delegate in parallel
+      - name: Detect changed suites
+        id: changes
         run: |
-          bq_log=$(mktemp)
-          pw_log=$(mktemp)
-          sh skills/build-queue/scripts/build-queue.test.sh >"$bq_log" 2>&1 &
-          bq_pid=$!
-          python3 -I skills/watch-pr/scripts/pr-watch.test.py >"$pw_log" 2>&1 &
-          pw_pid=$!
+          build_queue=false
+          pr_watch=false
+          delegate=false
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
+            build_queue=true; pr_watch=true; delegate=true
+          else
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              base="origin/${{ github.base_ref }}"
+              files=$(git diff --name-only "$base...HEAD" 2>/dev/null || echo "__ALL__")
+            else
+              before="${{ github.event.before }}"
+              if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+                files="__ALL__"
+              else
+                files=$(git diff --name-only "$before..HEAD")
+              fi
+            fi
+            if [ "$files" = "__ALL__" ] || printf '%s\n' "$files" | grep -q '^\.github/workflows/delegate\.yml$'; then
+              build_queue=true; pr_watch=true; delegate=true
+            else
+              printf '%s\n' "$files" | grep -q '^skills/build-queue/' && build_queue=true || true
+              printf '%s\n' "$files" | grep -q '^skills/watch-pr/' && pr_watch=true || true
+              printf '%s\n' "$files" | grep -q '^tools/delegate/' && delegate=true || true
+            fi
+          fi
+          echo "build_queue=$build_queue" >>"$GITHUB_OUTPUT"
+          echo "pr_watch=$pr_watch" >>"$GITHUB_OUTPUT"
+          echo "delegate=$delegate" >>"$GITHUB_OUTPUT"
+          echo "run suites: build_queue=$build_queue pr_watch=$pr_watch delegate=$delegate"
+      - name: Test changed suites in parallel
+        if: steps.changes.outputs.build_queue == 'true' || steps.changes.outputs.pr_watch == 'true' || steps.changes.outputs.delegate == 'true'
+        run: |
+          bq_pid='' pw_pid='' bq_log='' pw_log=''
+          if [ "${{ steps.changes.outputs.build_queue }}" = "true" ]; then
+            bq_log=$(mktemp)
+            sh skills/build-queue/scripts/build-queue.test.sh >"$bq_log" 2>&1 &
+            bq_pid=$!
+          fi
+          if [ "${{ steps.changes.outputs.pr_watch }}" = "true" ]; then
+            pw_log=$(mktemp)
+            python3 -I skills/watch-pr/scripts/pr-watch.test.py >"$pw_log" 2>&1 &
+            pw_pid=$!
+          fi
 
           del_status=0
-          (
-            cd tools/delegate
-            bun install --frozen-lockfile
-            bun run build
-            bun run test
-            xcrun swiftc -typecheck notifier/notifier.swift
-            bun run package
-          ) || del_status=$?
+          if [ "${{ steps.changes.outputs.delegate }}" = "true" ]; then
+            (
+              cd tools/delegate
+              bun install --frozen-lockfile
+              bun run build
+              bun run test
+              xcrun swiftc -typecheck notifier/notifier.swift
+              bun run package
+            ) || del_status=$?
+          fi
 
-          bq_status=0; wait "$bq_pid" || bq_status=$?
-          pw_status=0; wait "$pw_pid" || pw_status=$?
-
-          echo "=== build-queue.test.sh (exit $bq_status) ==="
-          cat "$bq_log"
-          echo "=== pr-watch.test.py (exit $pw_status) ==="
-          cat "$pw_log"
-          rm -f "$bq_log" "$pw_log"
+          bq_status=0
+          if [ -n "$bq_pid" ]; then
+            wait "$bq_pid" || bq_status=$?
+            echo "=== build-queue.test.sh (exit $bq_status) ==="
+            cat "$bq_log"
+            rm -f "$bq_log"
+          fi
+          pw_status=0
+          if [ -n "$pw_pid" ]; then
+            wait "$pw_pid" || pw_status=$?
+            echo "=== pr-watch.test.py (exit $pw_status) ==="
+            cat "$pw_log"
+            rm -f "$pw_log"
+          fi
 
           [ "$del_status" -eq 0 ] && [ "$bq_status" -eq 0 ] && [ "$pw_status" -eq 0 ]
       - uses: actions/upload-artifact@v7.0.2
+        if: steps.changes.outputs.delegate == 'true'
         with:
           name: delegate-darwin-arm64
           path: tools/delegate/dist/delegate-*.tar.gz*
