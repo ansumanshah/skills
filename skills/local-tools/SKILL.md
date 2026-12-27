@@ -44,6 +44,6 @@ The `kite` CLI uses native macOS APIs (`libproc`, `getattrlistbulk`) and structu
 Noodle runs Docker-compatible containers, Compose, buildx, local AI models (OpenAI-compatible endpoint) and GitHub Actions runners on Apple silicon in a ~7 MB idle native Mac app, instead of gigabyte-scale Docker Desktop VMs.
 
 - What it does better: low idle memory with zero wakeups, full `docker` CLI compatibility via `--context noodle` without clobbering other engines, and local model serving that works even when the container engine is stopped.
-- Workflow: run `noodle status --json` first (exit 0 running, exit 3 stopped; run `noodle start` if containers are needed). Always pass `docker --context noodle ...`. Discover exact flags with `noodle help --json`, and troubleshoot with `noodle doctor --json`.
+- Workflow: run `noodle status --json` first (exit 0 running, exit 3 stopped; run `noodle start` if containers are needed). Always pass `docker --context noodle ...`. Discover exact flags with `noodle help --json`, and troubleshoot with `noodle doctor --json`. Once a local model is served (`noodle model serve <model>`), `delegate review --backend local` and `delegate task --backend local` auto-discover it for offline read-only reviews and tasks.
 - Commands that delete or replace data require `--yes` without a terminal; pass it only for an action the user asked for.
 - Done when the proving command exits 0 and its stdout matches the expected state.

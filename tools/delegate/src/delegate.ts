@@ -1,5 +1,5 @@
 /**
- * delegate: run Codex CLI, Claude Code, Gemini CLI or Antigravity (agy) lanes unattended, on the logins you already have.
+ * delegate: run Codex CLI, Claude Code, Gemini CLI, Antigravity (agy) or local OpenAI-compatible model lanes unattended.
  *
  * Each lane keeps state in <root>/<name>/: state.json, events.jsonl (raw backend stream), report.json (structured
  * final report), stderr.log. On "model at capacity" or an API overload the lane resumes the same session after a
@@ -17,7 +17,7 @@ import * as path from "node:path";
 import { REPORT_SCHEMA, REVIEW_SCHEMA } from "./schemas";
 
 const VERSION = "26.12.1";
-const USAGE = `delegate: run Codex CLI, Claude Code, Gemini CLI or Antigravity (agy) lanes unattended.
+const USAGE = `delegate: run Codex CLI, Claude Code, Gemini CLI, Antigravity (agy) or local model lanes unattended.
 
   delegate review [--adversarial] [--base REF] [--focus TEXT]
                                            the other model reviews this repo's changes, read-only
@@ -31,7 +31,7 @@ const USAGE = `delegate: run Codex CLI, Claude Code, Gemini CLI or Antigravity (
   delegate clear [--session ID] [--root R] [--yes]   preview or remove its archived lane records
   delegate prune [--days N] [--root R] [--yes]   remove finished local records older than N days (default 7)
   delegate batch MANIFEST.json [--dry-run]   preview or start lanes in the background
-  delegate run NAME --dir D --prompt FILE [--root R] [--backend codex|claude|gemini|agy]
+  delegate run NAME --dir D --prompt FILE [--root R] [--backend codex|claude|gemini|agy|local]
                                            one lane in the foreground
   delegate status [--root R] [--session ID] [--archived] [--json]   show lanes and next actions
   delegate wait [NAME] [--session ID | --all]   wait for the selected lanes to finish
@@ -151,6 +151,7 @@ const FALLBACKS: Record<Backend, string[]> = {
     "/usr/local/bin/agy",
     "/opt/homebrew/bin/agy",
   ],
+  local: ["/usr/bin/curl", "/opt/homebrew/bin/curl", "/usr/local/bin/curl"],
 };
 const EXTRA_PATH = [
   "/opt/homebrew/bin",
@@ -163,6 +164,7 @@ const DEFAULT_MODEL: Record<Backend, string> = {
   claude: "sonnet",
   gemini: "auto",
   agy: DEFAULT_MODEL_SENTINEL,
+  local: DEFAULT_MODEL_SENTINEL,
 };
 const FOOTER_READ_ONLY =
   "Standing rules for this lane.\n" +
@@ -175,7 +177,7 @@ const FOOTER =
   "in files you changed; run focused tests the same way. Fill the structured report honestly: status " +
   "needs_input with questions if a decision is the user's.\n";
 
-type Backend = "codex" | "claude" | "gemini" | "agy";
+type Backend = "codex" | "claude" | "gemini" | "agy" | "local";
 type Failure = "limit" | "capacity";
 type RunResult = "ok" | "error" | "hung" | Failure;
 type Sandbox = "read-only" | "workspace-write";
@@ -454,7 +456,9 @@ const label = (state: Partial<State>) => {
       ? "Gemini"
       : backend === "agy"
         ? "Antigravity"
-        : "Codex";
+        : backend === "local"
+          ? "Local"
+          : "Codex";
 };
 const fmtTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
@@ -1083,6 +1087,114 @@ function agyWriteReport(base: string, ctx: RunContext): void {
   writeReport(base, report);
 }
 
+// -------------------------------------------------------------- local backend
+
+interface LocalEndpoint {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+function resolveLocalEndpoint(requestedModel: string): LocalEndpoint | null {
+  const envUrl = (process.env.DELEGATE_LOCAL_URL || process.env.OPENAI_BASE_URL || "").trim();
+  const explicitModel =
+    requestedModel && requestedModel !== DEFAULT_MODEL_SENTINEL ? requestedModel : "";
+  if (envUrl) {
+    return {
+      baseUrl: envUrl.replace(/\/+$/, ""),
+      apiKey: (process.env.DELEGATE_LOCAL_API_KEY || process.env.OPENAI_API_KEY || "").trim(),
+      model: explicitModel || (process.env.DELEGATE_LOCAL_MODEL || "").trim() || DEFAULT_MODEL_SENTINEL,
+    };
+  }
+  const probe = spawnSync("noodle", ["model", "endpoint", "--json"], {
+    encoding: "utf8",
+    timeout: 3000,
+    stdio: ["ignore", "pipe", "ignore"],
+    env: { ...process.env, PATH: lanePath() },
+  });
+  if (probe.status !== 0 || !probe.stdout) return null;
+  try {
+    const raw: unknown = JSON.parse(String(probe.stdout));
+    if (!isRecord(raw)) return null;
+    const baseUrl = String(raw.baseUrl ?? raw.base_url ?? raw.baseURL ?? raw.url ?? "")
+      .trim()
+      .replace(/\/+$/, "");
+    if (!baseUrl) return null;
+    const apiKey = String(raw.apiKey ?? raw.api_key ?? raw.key ?? "").trim();
+    const model =
+      explicitModel ||
+      String(raw.model ?? raw.modelId ?? raw.model_id ?? "").trim() ||
+      DEFAULT_MODEL_SENTINEL;
+    return { baseUrl, apiKey, model };
+  } catch {
+    return null;
+  }
+}
+
+function localCmd(endpoint: LocalEndpoint, cfgPath: string): string[] {
+  const cmd = [
+    resolveBin("local"),
+    "-sS",
+    "--max-time",
+    "600",
+    "-w",
+    "\\n",
+    "-X",
+    "POST",
+    `${endpoint.baseUrl}/chat/completions`,
+    "-H",
+    "Content-Type: application/json",
+    "--data-binary",
+    "@-",
+  ];
+  if (endpoint.apiKey) {
+    const escaped = endpoint.apiKey.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    fs.writeFileSync(cfgPath, `header = "Authorization: Bearer ${escaped}"\n`, { mode: 0o600 });
+    cmd.push("--config", cfgPath);
+  }
+  return cmd;
+}
+
+function handleLocalLine(
+  root: string,
+  name: string,
+  event: Record<string, any>,
+  ctx: RunContext,
+): void {
+  if (typeof event.model === "string" && event.model) ctx.model = event.model;
+  if (isRecord(event.usage)) {
+    const input = Number(event.usage.prompt_tokens ?? 0);
+    const output = Number(event.usage.completion_tokens ?? 0);
+    if (input || output) addUsage(root, name, input, 0, output);
+  }
+  if (isRecord(event.error)) {
+    const text = String(event.error.message ?? "local model error");
+    ctx.errorText = text;
+    ctx.error = true;
+    return;
+  }
+  const choices = Array.isArray(event.choices) ? event.choices : [];
+  const first = choices[0];
+  if (isRecord(first) && isRecord(first.message) && typeof first.message.content === "string") {
+    ctx.assistantText = first.message.content;
+    ctx.result = event;
+  }
+}
+
+function localWriteReport(base: string, ctx: RunContext): void {
+  if (ctx.failure || ctx.error) return;
+  const report = parseJsonText(ctx.assistantText);
+  if (isRecord(report)) {
+    writeReport(base, report);
+  } else if (ctx.assistantText && ctx.assistantText.trim()) {
+    writeReport(base, {
+      status: "done",
+      summary: ctx.assistantText.trim().slice(0, 2000),
+      findings: [],
+    });
+  }
+}
+
 // ----------------------------------------------------------------------- driver
 
 let childPid: number | undefined; // the running backend, for the signal handler
@@ -1192,6 +1304,7 @@ async function runOnce(
   let cmd: string[];
   let stdinText: string;
   let handler: typeof handleCodexLine;
+  let localCfgPath = "";
   if (backend === "claude") {
     if (!resume)
       state = saveState(root, name, { thread_id: crypto.randomUUID(), session_started: false });
@@ -1217,6 +1330,32 @@ async function runOnce(
     cmd = agyCmd(state, resume, state.thread_id!, promptText);
     stdinText = "";
     handler = handleAgyLine;
+  } else if (backend === "local") {
+    const endpoint = resolveLocalEndpoint(state.model);
+    if (!endpoint) {
+      const msg =
+        "no local model server found: start one with `noodle model serve <model>` or set DELEGATE_LOCAL_URL / OPENAI_BASE_URL";
+      fs.appendFileSync(path.join(base, "stderr.log"), `${msg}\n`);
+      saveState(root, name, { pid: null, last_error: msg });
+      return "error";
+    }
+    localCfgPath = path.join(base, ".local-auth.cfg");
+    cmd = localCmd(endpoint, localCfgPath);
+    const schemaFooter =
+      "\n\nRespond ONLY with a single valid JSON object matching this JSON schema (no markdown code fences or extra text):\n" +
+      schemaText(state);
+    const userText =
+      (resume ? message || CONTINUE : initialPrompt() + (message ? `\n\n${message}` : "")) +
+      schemaFooter;
+    stdinText = JSON.stringify({
+      model: endpoint.model,
+      temperature: 0,
+      messages: [
+        { role: "system", content: "You are a concise, accurate code reviewer and assistant. Reply with valid JSON only." },
+        { role: "user", content: userText },
+      ],
+    });
+    handler = handleLocalLine;
   } else {
     cmd = codexCmd(state, resume);
     stdinText = resume ? message || CONTINUE : initialPrompt();
@@ -1254,6 +1393,7 @@ async function runOnce(
   child.stdin!.on("error", () => {}); // the backend may exit without reading its prompt
   child.stdin!.end(stdinText);
   const hung = await pump(child, state.idle_timeout ?? DEFAULT_IDLE_TIMEOUT, onLine);
+  if (localCfgPath) fs.rmSync(localCfgPath, { force: true });
   const code = spawnError ? 1 : child.exitCode;
   childPid = undefined;
   fs.closeSync(events);
@@ -1268,6 +1408,7 @@ async function runOnce(
   if (backend === "claude") claudeWriteReport(base, ctx);
   else if (backend === "gemini") geminiWriteReport(base, ctx);
   else if (backend === "agy") agyWriteReport(base, ctx);
+  else if (backend === "local") localWriteReport(base, ctx);
   if (ctx.failure) return ctx.failure;
   if (ctx.error) return "error";
   return code === 0 ? "ok" : "error";
@@ -1583,8 +1724,8 @@ async function cmdRun(argv: string[], claimed = false): Promise<void> {
   const schemaArg = v("schema") && v("schema") !== "review" ? abs(v("schema")!) : v("schema");
   if (schemaArg && schemaArg !== "review" && !fs.existsSync(schemaArg))
     return die(`--schema: no such file: ${schemaArg}`);
-  if (v("backend") && v("backend") !== "codex" && v("backend") !== "claude" && v("backend") !== "gemini" && v("backend") !== "agy")
-    return die("--backend: codex, claude, gemini or agy");
+  if (v("backend") && v("backend") !== "codex" && v("backend") !== "claude" && v("backend") !== "gemini" && v("backend") !== "agy" && v("backend") !== "local")
+    return die("--backend: codex, claude, gemini, agy or local");
   if (v("sandbox") !== "read-only" && v("sandbox") !== "workspace-write")
     return die("--sandbox: read-only or workspace-write");
   const root = abs(v("root")!);
@@ -1593,6 +1734,8 @@ async function cmdRun(argv: string[], claimed = false): Promise<void> {
   if (!fs.existsSync(prompt)) return die(`--prompt takes a file, and there is none at ${prompt}`);
   const derived = v("derived-data") ? abs(v("derived-data")!) : "";
   const backend = (v("backend") as Backend | undefined) ?? defaultBackend();
+  if (backend === "local" && v("sandbox") !== "read-only")
+    return die("local backend is read-only; use codex, claude, gemini or agy for workspace-write lanes");
   const shared = v("shared-context") ? abs(v("shared-context")!) : "";
   const dir = abs(v("dir")!);
   if (backend === "claude" && v("no-lean") && v("sandbox") === "read-only")
@@ -1760,11 +1903,13 @@ function cmdBatch(argv: string[]): void {
     if (seen.has(label)) die(`${label}: duplicate lane name`);
     seen.add(label);
     const backend = lane.backend || topBackend;
-    if (backend !== "codex" && backend !== "claude" && backend !== "gemini" && backend !== "agy")
-      die(`${label}: backend must be codex, claude, gemini or agy`);
+    if (backend !== "codex" && backend !== "claude" && backend !== "gemini" && backend !== "agy" && backend !== "local")
+      die(`${label}: backend must be codex, claude, gemini, agy or local`);
     const sandbox = lane.sandbox || manifest.sandbox;
     if (sandbox && sandbox !== "read-only" && sandbox !== "workspace-write")
       die(`${label}: sandbox must be read-only or workspace-write`);
+    if (backend === "local" && sandbox !== "read-only")
+      die(`${label}: local backend is read-only; set "sandbox": "read-only" or use another backend`);
     if (backend === "claude" && sandbox === "read-only" && !(lane.lean ?? manifest.lean ?? true))
       die(`${label}: "lean": false can't be read-only on Claude`);
     if (!lane.dir || !lane.prompt) die(`${label}: needs dir and prompt`);
@@ -2284,13 +2429,13 @@ async function cmdCleanup(command: "archive" | "restore" | "clear" | "prune", ar
 /** A second opinion comes from the other model, so review and task pick the backend the caller is not. */
 function otherBackend(requested: string | undefined, command: string): Backend {
   if (requested) {
-    if (requested !== "codex" && requested !== "claude" && requested !== "gemini" && requested !== "agy")
-      return die("--backend: codex, claude, gemini or agy");
+    if (requested !== "codex" && requested !== "claude" && requested !== "gemini" && requested !== "agy" && requested !== "local")
+      return die("--backend: codex, claude, gemini, agy or local");
     return requested;
   }
   const caller = callerBackend();
   if (!caller)
-    return die(`${command}: can't tell which tool is calling; pass --backend codex, claude, gemini or agy`);
+    return die(`${command}: can't tell which tool is calling; pass --backend codex, claude, gemini, agy or local`);
   return caller === "claude" ? "codex" : "claude";
 }
 
@@ -2599,6 +2744,8 @@ async function cmdTask(argv: string[]): Promise<void> {
   const root = abs(v("root")!);
   const here = hereFolder();
   const backend = otherBackend(v("backend"), "task");
+  if (backend === "local" && v("write"))
+    return die("local backend is read-only; use codex, claude, gemini or agy for --write lanes");
   const name = v("name") ?? freshName(root, text);
   claimLane(root, name, backend, here);
   const checkout = v("write") ? taskWorktree(root, here, name) : { dir: here, commit: "" };
@@ -2947,6 +3094,13 @@ function cmdDoctor(): void {
     } else {
       console.log(`${backend}: not found`);
     }
+  }
+  const localEp = resolveLocalEndpoint("default");
+  if (localEp) {
+    found += 1;
+    console.log(`local: ${localEp.baseUrl} (${localEp.model})`);
+  } else {
+    console.log("local: not running (start with `noodle model serve <model>` or set DELEGATE_LOCAL_URL)");
   }
   console.log(`delegate: ${process.execPath}`);
   console.log(`state: ${CACHE}`);

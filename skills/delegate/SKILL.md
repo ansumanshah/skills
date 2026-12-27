@@ -7,7 +7,7 @@ description: Run headless Codex, Claude Code, Gemini CLI and Antigravity (agy) w
 
 The `delegate` CLI runs headless workers in the background, one per directory, called lanes. It resumes the same session when a model is at capacity, writes a structured `report.json` and sends a desktop alert when a lane ends. It uses your existing `codex`, `claude`, `gemini` and `agy` logins and stores no credentials.
 
-A lead on Claude Code targets Codex by default; Codex, Gemini CLI and Antigravity leads target Claude Code. Pass `--backend codex|claude|gemini|agy` from a plain shell, Cursor, or whenever the caller is ambiguous. A sandboxed lead must be allowed to run `delegate` outside the sandbox, because lane state lives outside the workspace.
+A lead on Claude Code targets Codex by default; Codex, Gemini CLI and Antigravity leads target Claude Code. Pass `--backend codex|claude|gemini|agy|local` from a plain shell, Cursor, or whenever the caller is ambiguous. A sandboxed lead must be allowed to run `delegate` outside the sandbox, because lane state lives outside the workspace.
 
 ## Before you start
 
@@ -45,6 +45,7 @@ delegate open
 - Claude Code: independent review, and any lane that must run a build Codex's sandbox blocks, such as SwiftPM or xcodebuild. Models: `sonnet` (default), `opus`, `haiku`. Set `fallback_model` if overload is likely.
 - Gemini CLI: fast second-opinion reviews, large-context repo exploration, parallel implementation. Models: `auto` (default), `pro`, `flash`.
 - Antigravity (`agy`): fast second-opinion reviews, read-only code investigations (`"sandbox": "read-only"`), and autonomous turns. Leave `--model` out for the default, or run `agy models` to pick a specific model ID.
+- Local (`local`): read-only, offline, zero-cost reviews and tasks via any OpenAI-compatible server (auto-discovers Noodle's `noodle model serve`, or reads `DELEGATE_LOCAL_URL` / `OPENAI_BASE_URL`). Refuses `--write`.
 - Review with a different backend or a fresh session from the one that wrote the code.
 
 Pick the cheapest model that can do the task. Light model (`haiku`, `flash`) for lookups, test runs, summaries and mechanical edits; the default model for routine implementation and review; the strongest (`opus`, `pro`) for hard design, tricky debugging and changes that must not break. Move up one step when a model falls short instead of rerunning it.

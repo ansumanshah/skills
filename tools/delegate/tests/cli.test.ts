@@ -2481,4 +2481,70 @@ exec "$TEST_GIT" "$@"
     fs.writeFileSync(path.join(repo, "new.txt"), "two\n");
     expect(cli(["review"]).stdout).not.toContain("\u001b");
   });
+
+  test("local backend calls an OpenAI-compatible server, records usage, and removes auth config", async () => {
+    let sawAuth = "";
+    let sawModel = "";
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        sawAuth = req.headers.get("authorization") ?? "";
+        const body = (await req.json()) as { model?: string };
+        sawModel = body.model ?? "";
+        return Response.json({
+          model: "qwen3.5-4b",
+          usage: { prompt_tokens: 90, completion_tokens: 25 },
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: JSON.stringify({ status: "done", summary: "local ok", findings: [] }),
+              },
+            },
+          ],
+        });
+      },
+    });
+    try {
+      const proc = Bun.spawn(
+        [BIN, "task", "--backend", "local", "--model", "qwen3.5-4b", "--name", "local-one", "check this", "--root", root],
+        {
+          cwd: repo,
+          env: {
+            ...callerEnv,
+            DELEGATE_LOCAL_URL: `http://127.0.0.1:${server.port}/v1`,
+            DELEGATE_LOCAL_API_KEY: "test-secret-key",
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [status, stdout, stderr] = await Promise.all([
+        proc.exited,
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+      expect(status, stderr).toBe(0);
+      expect(stdout).toContain("local ok");
+      expect(sawAuth).toBe("Bearer test-secret-key");
+      expect(sawModel).toBe("qwen3.5-4b");
+      const st = laneState("local-one");
+      expect(st).toMatchObject({
+        backend: "local",
+        model: "qwen3.5-4b",
+        resolved_model: "qwen3.5-4b",
+        sandbox: "read-only",
+        usage: { input: 90, cached: 0, output: 25 },
+      });
+      expect(fs.existsSync(path.join(root, "local-one", ".local-auth.cfg"))).toBe(false);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("local backend refuses --write lanes", () => {
+    const res = cli(["task", "--backend", "local", "--write", "edit something"]);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("read-only");
+  });
 });
