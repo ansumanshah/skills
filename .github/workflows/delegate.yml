@@ -21,16 +21,35 @@ jobs:
         with:
           bun-version: '1.4.4'
       - run: bun scripts/check.ts
-      - run: sh skills/build-queue/scripts/build-queue.test.sh
-      - run: python3 -I skills/watch-pr/scripts/pr-watch.test.py
-      - name: Build, test and package
-        working-directory: tools/delegate
+      - name: Test skills and build, test and package delegate in parallel
         run: |
-          bun install --frozen-lockfile
-          bun run build
-          bun run test
-          xcrun swiftc -typecheck notifier/notifier.swift
-          bun run package
+          bq_log=$(mktemp)
+          pw_log=$(mktemp)
+          sh skills/build-queue/scripts/build-queue.test.sh >"$bq_log" 2>&1 &
+          bq_pid=$!
+          python3 -I skills/watch-pr/scripts/pr-watch.test.py >"$pw_log" 2>&1 &
+          pw_pid=$!
+
+          del_status=0
+          (
+            cd tools/delegate
+            bun install --frozen-lockfile
+            bun run build
+            bun run test
+            xcrun swiftc -typecheck notifier/notifier.swift
+            bun run package
+          ) || del_status=$?
+
+          bq_status=0; wait "$bq_pid" || bq_status=$?
+          pw_status=0; wait "$pw_pid" || pw_status=$?
+
+          echo "=== build-queue.test.sh (exit $bq_status) ==="
+          cat "$bq_log"
+          echo "=== pr-watch.test.py (exit $pw_status) ==="
+          cat "$pw_log"
+          rm -f "$bq_log" "$pw_log"
+
+          [ "$del_status" -eq 0 ] && [ "$bq_status" -eq 0 ] && [ "$pw_status" -eq 0 ]
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: delegate-darwin-arm64
